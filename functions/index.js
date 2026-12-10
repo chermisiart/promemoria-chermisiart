@@ -3,6 +3,10 @@ const { onRequest } = require("firebase-functions/v2/https");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const crypto = require("node:crypto");
+const { defineSecret } = require("firebase-functions/params");
+
+const MUSE_API_KEY = defineSecret("MUSE_API_KEY");
 
 initializeApp();
 
@@ -297,3 +301,80 @@ exports.submitBookingRequest = onRequest(async (req, res) => {
     res.status(500).json({ error: "Errore interno" });
   }
 });
+// ── Muse: agenda in sola lettura, protetta da chiave segreta ──
+exports.getMuseAgenda = onRequest(
+  { secrets: [MUSE_API_KEY] },
+  async (req, res) => {
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    if (req.method !== "GET") {
+      res.status(405).json({ error: "Metodo non permesso" });
+      return;
+    }
+    const provided = String(req.header("x-muse-key") || "");
+    const expected = String(MUSE_API_KEY.value() || "");
+    const providedBuf = Buffer.from(provided);
+    const expectedBuf = Buffer.from(expected);
+    const ok =
+      expected.length > 0 &&
+      providedBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(providedBuf, expectedBuf);
+    if (!ok) { res.status(401).json({ error: "Non autorizzato" }); return; }
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    const todayItaly = new Date()
+      .toLocaleDateString("en-CA", { timeZone: "Europe/Rome" });
+    const from = String(req.query.from || todayItaly);
+    let to = String(req.query.to || "");
+    if (!dateRe.test(from)) {
+      res.status(400).json({ error: "Parametro from non valido (formato YYYY-MM-DD)" });
+      return;
+    }
+    if (!to) {
+      const d = new Date(from + "T12:00:00");
+      d.setDate(d.getDate() + 2);
+      to = d.toISOString().slice(0, 10);
+    }
+    if (!dateRe.test(to) || to < from) {
+      res.status(400).json({ error: "Parametro to non valido" });
+      return;
+    }
+    const days = (new Date(to) - new Date(from)) / 86400000;
+    if (days > 31) {
+      res.status(400).json({ error: "Intervallo massimo 31 giorni" });
+      return;
+    }
+    try {
+      const db = getFirestore();
+      const ownerUid = await getOwnerUid(db);
+      if (!ownerUid) { res.status(503).json({ error: "Servizio non configurato" }); return; }
+      const [calSnap, cliSnap] = await Promise.all([
+        db.doc(`users/${ownerUid}/data/chermisi_cal_events`).get(),
+        db.doc(`users/${ownerUid}/data/chermisi_clients`).get(),
+      ]);
+      const calEvents = calSnap.exists ? JSON.parse(calSnap.data().data || "[]") : [];
+      const clients = cliSnap.exists ? JSON.parse(cliSnap.data().data || "[]") : [];
+      const clientNameById = new Map(clients.map((c) => [c.id, c.name]));
+      const events = calEvents
+        .filter((ev) => ev && ev.date >= from && ev.date <= to)
+        .sort((a, b) =>
+          (a.date + (a.timeStart || "")).localeCompare(b.date + (b.timeStart || "")))
+        .slice(0, 200)
+        .map((ev) => ({
+          id: ev.id,
+          date: ev.date,
+          timeStart: ev.timeStart || null,
+          timeEnd: ev.timeEnd || null,
+          type: ev.type || null,
+          title: ev.type === "personal" ? (ev.title || null) : null,
+          trattamento: ev.type === "client" ? (ev.trattamento || null) : null,
+          client:
+            ev.type === "client"
+              ? (clientNameById.get(ev.clientId) || ev.clientNameFree || null)
+              : null,
+        }));
+      res.status(200).json({ from, to, count: events.length, events });
+    } catch (e) {
+      console.error("Errore getMuseAgenda:", e);
+      res.status(500).json({ error: "Errore interno" });
+    }
+  }
+);
