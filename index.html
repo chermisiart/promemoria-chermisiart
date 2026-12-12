@@ -3524,20 +3524,71 @@ function calImportoNetto(ev) {
 }
 // Totale ancora da incassare: SOLO appuntamenti di lavoro grigi, da oggi a
 // fine mese corrente, prezzo pieno, esclusi i già pagati. Personali di altri
-// colori e verde lime/giallo legacy sono esclusi.
-function totaleDaIncassareMeseCorrente(events = calEvents, now = new Date()) {
+// colori e verde lime/giallo legacy sono esclusi. Restituisce anche l'elenco
+// dettagliato (items) degli stessi appuntamenti conteggiati, ordinato per
+// data/ora, così totale ed elenco coincidono sempre.
+function totaleDaIncassareMeseCorrente(events = calEvents, now = new Date(), clientList = (typeof clients !== 'undefined' ? clients : [])) {
   const pad = n => String(n).padStart(2, '0');
   const todayStr = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const endStr = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(lastDay);
-  let totale = 0, count = 0;
+  const items = [];
   (events || []).forEach(ev => {
     if (!isWorkCalEvent(ev) || ev.pagato) return;
     if (!ev.date || ev.date < todayStr || ev.date > endStr) return;
     const imp = parseFloat(ev.importo || 0) || 0; // prezzo pieno, mai 80%
-    if (imp > 0) { totale += imp; count++; }
+    if (imp > 0) {
+      const client = (clientList || []).find(c => c.id === ev.clientId);
+      items.push({
+        date: ev.date,
+        timeStart: ev.timeStart || '',
+        cliente: client?.name || ev.clientNameFree || '—',
+        trattamento: ev.trattamento || '',
+        importo: Math.round(imp * 100) / 100
+      });
+    }
   });
-  return { totale: Math.round(totale * 100) / 100, count, todayStr, endStr };
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.timeStart.localeCompare(b.timeStart));
+  const totale = Math.round(items.reduce((sum, x) => sum + x.importo, 0) * 100) / 100;
+  return { totale, count: items.length, todayStr, endStr, items };
+}
+// Riga "Da incassare" SOTTO il calendario, cliccabile: apre/chiude l'elenco
+// dettagliato degli appuntamenti conteggiati, per controllare il totale.
+let _daIncassareAperto = false;
+function toggleDaIncassare() {
+  _daIncassareAperto = !_daIncassareAperto;
+  const det = document.getElementById('da-incassare-dettaglio');
+  const btn = document.getElementById('da-incassare-btn');
+  const arrow = document.getElementById('da-incassare-arrow');
+  if (det) det.style.display = _daIncassareAperto ? 'block' : 'none';
+  if (btn) btn.setAttribute('aria-expanded', _daIncassareAperto ? 'true' : 'false');
+  if (arrow) arrow.textContent = _daIncassareAperto ? '▴' : '▾';
+}
+function daIncassareHTML() {
+  const t = totaleDaIncassareMeseCorrente();
+  const rows = t.items.length ? t.items.map(x => {
+    const dataFmt = new Date(x.date + 'T12:00').toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
+    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--border)">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;color:var(--text);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(x.cliente)}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${dataFmt}${x.timeStart ? ' · ' + escHtml(x.timeStart) : ''}${x.trattamento ? ' · ' + escHtml(x.trattamento) : ''}</div>
+      </div>
+      <div style="font-size:13px;color:var(--accent);white-space:nowrap">€ ${x.importo.toFixed(2)}</div>
+    </div>`;
+  }).join('') : '<div style="padding:14px 12px;border-top:1px solid var(--border);text-align:center;font-size:12px;color:var(--muted)">Nessun appuntamento da incassare entro fine mese.</div>';
+  return `<div style="margin:10px 0 4px">
+    <button type="button" id="da-incassare-btn" aria-expanded="${_daIncassareAperto ? 'true' : 'false'}" onclick="toggleDaIncassare()" style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;padding:12px 10px;background:rgba(78,205,196,0.08);border:1px solid var(--border);border-radius:10px;color:var(--muted);font-family:inherit;font-size:13px;cursor:pointer;-webkit-tap-highlight-color:transparent">
+      <span>💶 Da incassare entro fine mese: <strong style="color:var(--accent)">€ ${t.totale.toFixed(2)}</strong>${t.count ? ` · ${t.count} appuntament${t.count === 1 ? 'o' : 'i'}` : ''}</span>
+      <span id="da-incassare-arrow" style="color:var(--accent);font-size:12px">${_daIncassareAperto ? '▴' : '▾'}</span>
+    </button>
+    <div id="da-incassare-dettaglio" style="display:${_daIncassareAperto ? 'block' : 'none'};margin-top:6px;background:var(--card2);border:1px solid var(--border);border-radius:10px;overflow:hidden">
+      ${rows}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-top:1px solid var(--border);font-size:13px">
+        <span style="color:var(--muted)">Totale da incassare</span>
+        <strong style="color:var(--accent);white-space:nowrap">€ ${t.totale.toFixed(2)}</strong>
+      </div>
+    </div>
+  </div>`;
 }
 // Trova la voce di storico collegata a un evento calendario.
 // Nuove voci: calEventId. Voci vecchie: corrispondenza a scalare
@@ -3650,9 +3701,9 @@ function renderCalendar() {
       <button class="cal-nav-btn cal-today-btn" id="cal-richieste-btn" onclick="openRichieste()" title="Richieste di prenotazione" style="display:none;position:relative">📥<span id="cal-richieste-count" style="position:absolute;top:-4px;right:-4px;background:#e05050;color:#fff;font-size:9px;min-width:15px;height:15px;border-radius:8px;display:flex;align-items:center;justify-content:center;padding:0 3px">0</span></button>
       <button class="cal-nav-btn" onclick="calNext()">›</button>
     </div>
-    ${(() => { const t = totaleDaIncassareMeseCorrente(); return `<div style="text-align:center;font-size:12px;color:var(--muted);margin:2px 0 8px">💶 Da incassare entro fine mese: <strong style="color:var(--accent)">€ ${t.totale.toFixed(2)}</strong>${t.count ? ` · ${t.count} appuntament${t.count === 1 ? 'o' : 'i'}` : ''}</div>`; })()}
     <table class="cal-grid"><thead><tr>${CAL_DAYS.map(d=>`<th>${d}</th>`).join('')}</tr></thead>
-    <tbody>${rows}</tbody></table>`;
+    <tbody>${rows}</tbody></table>
+    ${daIncassareHTML()}`;
 }
 
 function calPrev() { _calMonth--; if (_calMonth < 0) { _calMonth = 11; _calYear--; } renderCalendar(); }
