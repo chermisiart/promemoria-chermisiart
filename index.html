@@ -3275,7 +3275,7 @@ function deleteSeduta(clientId, sedutaId) {
 // ── CALENDARIO INTERNO ──
 const CAL_COLORS = [
   { hex: '#9e9e9e', label: 'Grigio — Appuntamento cliente (studio)' },
-  { hex: '#c4f041', label: 'Verde lime — Appuntamento centro estetico (80%)' },
+  { hex: '#c4f041', label: 'Verde lime/giallo — Centro estetico legacy (80%)' },
   { hex: '#e53935', label: 'Rosso' },
   { hex: '#f4511e', label: 'Arancione' },
   { hex: '#f6bf26', label: 'Giallo' },
@@ -3287,11 +3287,11 @@ const CAL_COLORS = [
 ];
 const CAL_CLIENT_COLOR = '#9e9e9e';
 const CAL_ESTETICO_COLOR = '#c4f041';
-const CAL_ESTETICO_QUOTA = 0.8; // percentuale trattenuta sui clienti del centro estetico
+const CAL_ESTETICO_QUOTA = 0.8; // legacy: quota 80% solo per il colore verde lime/giallo del centro estetico
 function isClientColor(hex) { return hex === CAL_CLIENT_COLOR || hex === CAL_ESTETICO_COLOR; }
 function calTypeHint(hex) {
-  if (hex === CAL_CLIENT_COLOR) return '🩶 Appuntamento cliente — nel tuo studio. Verranno creati i promemoria automaticamente';
-  if (hex === CAL_ESTETICO_COLOR) return '🏢 Appuntamento centro estetico — promemoria automatici, contabilizzato all\'80% del prezzo segnato';
+  if (hex === CAL_CLIENT_COLOR) return '🩶 Appuntamento di lavoro cliente — promemoria automatici, prezzo pieno nel totale da incassare';
+  if (hex === CAL_ESTETICO_COLOR) return '🏢 Centro estetico legacy — storico all\'80%, escluso dal totale da incassare e dai promemoria cliente';
   return '🎨 Evento personale';
 }
 // Mappa i colori dell'app al colorId nativo di Google Calendar (stessa palette, quasi 1:1)
@@ -3347,30 +3347,31 @@ function autoSyncCalToStorico() {
     const apptDate = new Date(ev.date + 'T00:00:00');
     if (apptDate >= today) return; // appuntamento non ancora avvenuto
     const importoLordo = ev.importo || 0;
-    const importoNetto = ev.esterno ? Math.round(importoLordo * CAL_ESTETICO_QUOTA * 100) / 100 : importoLordo;
+    const isLegacyEstetico = isLegacyEsteticoCalEvent(ev);
+    const importoNetto = isLegacyEstetico ? Math.round(importoLordo * CAL_ESTETICO_QUOTA * 100) / 100 : importoLordo;
     if (ev.clientId) {
       // Cliente reale: entra nello storico della cliente
       const client = clients.find(c => c.id === ev.clientId);
       if (!storico[ev.clientId]) storico[ev.clientId] = [];
       storico[ev.clientId].push({
-        id: uid(), data: ev.date, trattamento: ev.trattamento || '',
+        id: uid(), calEventId: ev.id, data: ev.date, trattamento: ev.trattamento || '',
         note: '', importo: importoNetto,
         categoria: detectCategory(ev.trattamento || ''),
         clientName: client?.name || '',
-        esterno: !!ev.esterno,
-        importoLordo: ev.esterno ? importoLordo : undefined
+        esterno: isLegacyEstetico,
+        importoLordo: isLegacyEstetico ? importoLordo : undefined
       });
       changedStorico = true;
       scheduleFollowupForSeduta(ev.clientId, ev.trattamento || '', ev.date);
     } else {
       // Nessun cliente collegato: conta nelle statistiche/incassi, ma non nello storico di nessuna cliente
       seduteAnonime.push({
-        id: uid(), data: ev.date, trattamento: ev.trattamento || '',
+        id: uid(), calEventId: ev.id, data: ev.date, trattamento: ev.trattamento || '',
         note: '', importo: importoNetto,
         categoria: detectCategory(ev.trattamento || ''),
         clientName: ev.clientNameFree || 'Cliente sconosciuto',
-        esterno: !!ev.esterno,
-        importoLordo: ev.esterno ? importoLordo : undefined
+        esterno: isLegacyEstetico,
+        importoLordo: isLegacyEstetico ? importoLordo : undefined
       });
       changedAnonime = true;
     }
@@ -3476,6 +3477,131 @@ function refreshCalendar(dateStr) {
 
 const _calClickRegistry = {};
 
+
+// ── Modifiche 2026-12-12: promemoria selettivi, storico collegato, già pagato ──
+function calEventDateTime(ev) {
+  if (!ev || !ev.date) return null;
+  const dt = new Date(ev.date + 'T' + (ev.timeStart || '09:00') + ':00');
+  return isNaN(dt.getTime()) ? null : dt;
+}
+function isFutureCalEvent(ev, now = new Date()) {
+  const dt = calEventDateTime(ev);
+  return !!dt && dt.getTime() > now.getTime();
+}
+function calEventColor(ev) {
+  return String(ev?.color || '').toLowerCase();
+}
+// Lavoro = solo appuntamenti cliente GRIGI. Gli altri colori sono personali,
+// tranne il verde lime/giallo legacy del centro estetico (80% solo in storico).
+function isWorkCalEvent(ev) {
+  return !!ev && ev.type === 'client' && calEventColor(ev) === CAL_CLIENT_COLOR;
+}
+function isLegacyEsteticoCalEvent(ev) {
+  return !!ev && ev.type === 'client'
+    && (calEventColor(ev) === CAL_ESTETICO_COLOR || (!ev.color && !!ev.esterno));
+}
+function calReminderEligible(ev, now = new Date()) {
+  return isWorkCalEvent(ev) && !!ev.clientId && isFutureCalEvent(ev, now);
+}
+// Solo questi cambiamenti giustificano ricreare conferma + promemoria.
+// Prezzo, ora di fine e "già pagato" NON sono rilevanti per il messaggio al cliente.
+// Il colore invece sì: distingue lavoro grigio da personale/legacy.
+function calReminderRelevantChange(oldEv, newEv) {
+  if (!oldEv) return true;
+  return oldEv.type !== newEv.type
+    || calEventColor(oldEv) !== calEventColor(newEv)
+    || (oldEv.clientId || null) !== (newEv.clientId || null)
+    || (oldEv.clientNameFree || '') !== (newEv.clientNameFree || '')
+    || oldEv.date !== newEv.date
+    || (oldEv.timeStart || '') !== (newEv.timeStart || '')
+    || (oldEv.trattamento || '') !== (newEv.trattamento || '');
+}
+// Importo da scrivere in storico: grigio = prezzo pieno; 80% solo per il
+// verde lime/giallo legacy (o vecchi eventi "esterno" senza colore).
+function calImportoNetto(ev) {
+  const lordo = parseFloat(ev?.importo || 0) || 0;
+  return isLegacyEsteticoCalEvent(ev) ? Math.round(lordo * CAL_ESTETICO_QUOTA * 100) / 100 : lordo;
+}
+// Totale ancora da incassare: SOLO appuntamenti di lavoro grigi, da oggi a
+// fine mese corrente, prezzo pieno, esclusi i già pagati. Personali di altri
+// colori e verde lime/giallo legacy sono esclusi.
+function totaleDaIncassareMeseCorrente(events = calEvents, now = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  const todayStr = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const endStr = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(lastDay);
+  let totale = 0, count = 0;
+  (events || []).forEach(ev => {
+    if (!isWorkCalEvent(ev) || ev.pagato) return;
+    if (!ev.date || ev.date < todayStr || ev.date > endStr) return;
+    const imp = parseFloat(ev.importo || 0) || 0; // prezzo pieno, mai 80%
+    if (imp > 0) { totale += imp; count++; }
+  });
+  return { totale: Math.round(totale * 100) / 100, count, todayStr, endStr };
+}
+// Trova la voce di storico collegata a un evento calendario.
+// Nuove voci: calEventId. Voci vecchie: corrispondenza a scalare
+// data+trattamento+importo netto, poi data+trattamento, poi sola data se univoca.
+function findStoricoEntryForCalEvent(list, oldEv) {
+  if (!Array.isArray(list) || !oldEv) return -1;
+  let idx = list.findIndex(x => x && x.calEventId && x.calEventId === oldEv.id);
+  if (idx !== -1) return idx;
+  const oldNetto = calImportoNetto(oldEv);
+  const sameMoney = x => Math.abs((parseFloat(x?.importo || 0) || 0) - oldNetto) < 0.005;
+  idx = list.findIndex(x => x && x.data === oldEv.date
+    && (x.trattamento || '') === (oldEv.trattamento || '') && sameMoney(x));
+  if (idx !== -1) return idx;
+  idx = list.findIndex(x => x && x.data === oldEv.date
+    && (x.trattamento || '') === (oldEv.trattamento || ''));
+  if (idx !== -1) return idx;
+  const sameDate = list.map((x, i) => ({ x, i })).filter(o => o.x && o.x.data === oldEv.date);
+  return sameDate.length === 1 ? sameDate[0].i : -1;
+}
+// Aggiorna (o sposta, se cambia cliente) la voce di storico già contabilizzata.
+// Non crea duplicati: riusa la voce trovata; crea solo se l'evento risultava
+// già contabilizzato (storicoPushed) ma nessuna voce plausibile esiste.
+function syncStoricoAfterCalEventEdit(oldEv, newEv) {
+  if (!oldEv || !newEv || newEv.type !== 'client') return false;
+  if (!oldEv.storicoPushed && isFutureCalEvent(newEv)) return false;
+  if (!oldEv.storicoPushed && !oldEv.date) return false;
+  // Se non era ancora contabilizzato e resta futuro, ci pensa autoSyncCalToStorico.
+  if (!oldEv.storicoPushed) return false;
+
+  const client = newEv.clientId ? clients.find(c => c.id === newEv.clientId) : null;
+  const entry = {
+    calEventId: newEv.id,
+    data: newEv.date,
+    trattamento: newEv.trattamento || '',
+    importo: calImportoNetto(newEv),
+    categoria: detectCategory(newEv.trattamento || ''),
+    clientName: client?.name || newEv.clientNameFree || '',
+    esterno: isLegacyEsteticoCalEvent(newEv),
+    importoLordo: isLegacyEsteticoCalEvent(newEv) ? (parseFloat(newEv.importo || 0) || 0) : undefined
+  };
+
+  // Rimuovi la vecchia voce dalla sua lista attuale (storico cliente o anonime)
+  let removed = null;
+  const oldList = oldEv.clientId ? (storico[oldEv.clientId] || []) : seduteAnonime;
+  const oldIdx = findStoricoEntryForCalEvent(oldList, oldEv);
+  if (oldIdx !== -1) {
+    removed = oldList[oldIdx];
+    oldList.splice(oldIdx, 1);
+    if (oldEv.clientId) storico[oldEv.clientId] = oldList;
+  }
+  const merged = { ...(removed || { id: uid(), note: '' }), ...entry };
+  if (newEv.clientId) {
+    if (!storico[newEv.clientId]) storico[newEv.clientId] = [];
+    storico[newEv.clientId].push(merged);
+    save(KEY_STORICO, storico);
+  } else {
+    seduteAnonime.push(merged);
+    save(KEY_SEDUTE_ANONIME, seduteAnonime);
+  }
+  if (oldEv.clientId && oldEv.clientId !== newEv.clientId) save(KEY_STORICO, storico);
+  if (!oldEv.clientId && newEv.clientId) save(KEY_SEDUTE_ANONIME, seduteAnonime);
+  return true;
+}
+
 function renderCalendar() {
   const wrap = document.getElementById('cal-wrap');
   if (!wrap) return;
@@ -3524,6 +3650,7 @@ function renderCalendar() {
       <button class="cal-nav-btn cal-today-btn" id="cal-richieste-btn" onclick="openRichieste()" title="Richieste di prenotazione" style="display:none;position:relative">📥<span id="cal-richieste-count" style="position:absolute;top:-4px;right:-4px;background:#e05050;color:#fff;font-size:9px;min-width:15px;height:15px;border-radius:8px;display:flex;align-items:center;justify-content:center;padding:0 3px">0</span></button>
       <button class="cal-nav-btn" onclick="calNext()">›</button>
     </div>
+    ${(() => { const t = totaleDaIncassareMeseCorrente(); return `<div style="text-align:center;font-size:12px;color:var(--muted);margin:2px 0 8px">💶 Da incassare entro fine mese: <strong style="color:var(--accent)">€ ${t.totale.toFixed(2)}</strong>${t.count ? ` · ${t.count} appuntament${t.count === 1 ? 'o' : 'i'}` : ''}</div>`; })()}
     <table class="cal-grid"><thead><tr>${CAL_DAYS.map(d=>`<th>${d}</th>`).join('')}</tr></thead>
     <tbody>${rows}</tbody></table>`;
 }
@@ -3567,7 +3694,7 @@ function openProssimiAppuntamenti() {
           <div style="font-size:13px;color:var(--text);font-weight:500">${escHtml(nome)}</div>
           <div style="font-size:11px;color:var(--muted);margin-top:1px">${ev.trattamento ? escHtml(ev.trattamento)+' · ' : ''}${ev.timeStart||''}${ev.timeEnd?' – '+ev.timeEnd:''}</div>
         </div>
-        ${ev.importo ? `<div style="font-size:13px;color:var(--accent);white-space:nowrap">€ ${parseFloat(ev.importo).toFixed(2)}</div>` : ''}
+        ${ev.importo ? `<div style="font-size:13px;color:var(--accent);white-space:nowrap">€ ${parseFloat(ev.importo).toFixed(2)}${ev.pagato ? ' <span style="color:var(--muted);font-size:11px">✅ pagato</span>' : ''}</div>` : ''}
       </div>`;
     }).join('');
   }
@@ -3893,6 +4020,12 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
           <div class="field"><label>Fine</label><input id="cal-time-end" type="time" value="${prefillEnd || ev.timeEnd || ''}"></div>
         </div>
         <div class="field"><label>Prezzo (€)</label><input id="cal-importo" type="number" min="0" step="0.5" inputmode="decimal" placeholder="es. 35" value="${ev.importo || ''}"></div>
+        <div class="field">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400">
+            <input type="checkbox" id="cal-pagato" ${ev.pagato ? 'checked' : ''} style="width:auto;accent-color:var(--accent);cursor:pointer">
+            ✅ Già pagato <span style="color:var(--muted);font-size:11px">(non conta nel totale da incassare)</span>
+          </label>
+        </div>
       </div>
       <div id="cal-form-personal" style="${isClient ? 'display:none' : ''}">
         <div class="field"><label>Titolo</label>
@@ -3949,12 +4082,14 @@ function closeCalModal() {
 function saveCalEvent() {
   const isClient = isClientColor(_calSelectedColor);
   let ev;
+  let _remindersRecreated = false;
   if (isClient) {
     const trattamento = (document.getElementById('cal-trattamento')?.value || '').trim();
     const date = document.getElementById('cal-date')?.value;
     const timeStart = document.getElementById('cal-time-start')?.value;
     const timeEnd = document.getElementById('cal-time-end')?.value;
     const importo = parseFloat(document.getElementById('cal-importo')?.value || '0') || 0;
+    const pagato = document.getElementById('cal-pagato')?.checked === true;
     if (!date || !timeStart) { showToast('⚠️ Compila data e ora inizio'); return; }
 
     let clientId = '', clientNameFree = '';
@@ -3975,7 +4110,7 @@ function saveCalEvent() {
       clientId = document.getElementById('cal-client')?.value || '';
       if (!clientId && !trattamento) { showToast('⚠️ Seleziona una cliente o inserisci almeno il trattamento'); return; }
     }
-    ev = { type: 'client', color: _calSelectedColor, clientId: clientId || null, clientNameFree, trattamento, date, timeStart, timeEnd, importo, esterno: _calSelectedColor === CAL_ESTETICO_COLOR };
+    ev = { type: 'client', color: _calSelectedColor, clientId: clientId || null, clientNameFree, trattamento, date, timeStart, timeEnd, importo, pagato, esterno: _calSelectedColor === CAL_ESTETICO_COLOR };
   } else {
     const title = (document.getElementById('cal-title')?.value || '').trim();
     const date = document.getElementById('cal-date-p')?.value;
@@ -3992,8 +4127,15 @@ function saveCalEvent() {
       ev.id = _calModalEditId;
       ev.createdAt = old.createdAt;
       ev.storicoPushed = old.storicoPushed; // preserva stato contabilizzazione
+      if (old.gcalEventId) ev.gcalEventId = old.gcalEventId;
 
-      if (isClient && ev.clientId) {
+      // Promemoria: ricrea SOLO per appuntamenti futuri con modifiche rilevanti
+      // (data, ora inizio, trattamento, cliente). Modifiche a prezzo, ora di fine,
+      // "già pagato" o appuntamenti passati NON devono far partire nulla.
+      const _shouldRecreateReminders = calReminderEligible(ev)
+        && calReminderRelevantChange(old, ev);
+      if (_shouldRecreateReminders) {
+        _remindersRecreated = true;
         // Cancella i vecchi promemoria pending legati a questo evento
         const oldIds = old.reminderIds || [];
         reminders = reminders.filter(r => !oldIds.includes(r.id) || r.status !== 'pending');
@@ -4027,23 +4169,31 @@ function saveCalEvent() {
         ev.reminderIds = [idConf, idAppt];
         save(KEY_REMINDERS, reminders);
         renderReminders();
+      } else if (calReminderEligible(ev)) {
+        // Modifica non rilevante (prezzo/fine/pagato): promemoria esistenti intatti
+        ev.reminderIds = old.reminderIds || [];
       } else {
-        // Nessun cliente collegato (o evento personale): niente promemoria, cancella eventuali pending residui
+        // Passato, senza cliente, personale o legacy non grigio:
+        // nessun promemoria cliente; cancella eventuali pending residui
         const oldIds = old.reminderIds || [];
         if (oldIds.length) {
           reminders = reminders.filter(r => !oldIds.includes(r.id) || r.status !== 'pending');
           save(KEY_REMINDERS, reminders);
+          renderReminders();
         }
         ev.reminderIds = [];
       }
 
+      // Se già contabilizzato, aggiorna anche la voce di storico (prezzo incluso)
+      syncStoricoAfterCalEventEdit(old, ev);
       calEvents[idx] = ev;
     }
   } else {
     ev.id = 'ce_' + Date.now();
     ev.createdAt = new Date().toISOString();
     ev.reminderIds = [];
-    if (isClient && ev.clientId) {
+    if (calReminderEligible(ev)) {
+      _remindersRecreated = true;
       const client = clients.find(c => c.id === ev.clientId);
       const tplConfirm = templates.find(t => t.type === 'confirm') || templates[0];
       const tplAppt = templates.find(t => t.type === 'appointment') || templates[1];
@@ -4100,7 +4250,10 @@ function saveCalEvent() {
 
   refreshCalendar(ev.date);
   closeCalModal();
-  showToast(isClient ? (ev.clientId ? '✅ Appuntamento e promemoria creati!' : '✅ Appuntamento salvato (nessun promemoria: cliente non collegato)') : '✅ Evento salvato!');
+  showToast(isClient
+    ? (_remindersRecreated ? '✅ Appuntamento e promemoria creati!'
+      : (ev.clientId ? '✅ Appuntamento salvato (promemoria invariati)' : '✅ Appuntamento salvato (nessun promemoria: cliente non collegato)'))
+    : '✅ Evento salvato!');
 
   if (approvedRichiestaId) {
     richieste = richieste.filter(r => r.id !== approvedRichiestaId);
