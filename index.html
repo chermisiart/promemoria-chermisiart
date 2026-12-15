@@ -540,7 +540,6 @@
         <button id="theme-toggle" onclick="toggleTheme()" title="Cambia tema">☀️</button>
         <button onclick="fsForceLoadAll()" title="Unisci dati cloud + locali (sicuro)" style="background:transparent;border:1px solid rgba(78,205,196,0.35);border-radius:10px;padding:6px 9px;font-size:15px;cursor:pointer;color:var(--accent)">🔄</button>
         <button onclick="exportBackupJSON()" title="Scarica backup dati" style="background:transparent;border:1px solid rgba(80,200,160,0.35);border-radius:10px;padding:6px 9px;font-size:15px;cursor:pointer;color:#50c8a0">💾</button>
-        <button onclick="document.getElementById('import-backup-file').click()" title="Importa backup dati (unisce, non cancella)" style="background:transparent;border:1px solid rgba(80,200,160,0.35);border-radius:10px;padding:6px 9px;font-size:15px;cursor:pointer;color:#50c8a0">📥</button>
         <input type="file" id="import-backup-file" accept="application/json,.json" style="display:none" onchange="importBackupJSON(this)">
         <button onclick="reRegisterNotif()" title="Ri-registra notifiche push" style="background:transparent;border:1px solid rgba(78,205,196,0.35);border-radius:10px;padding:6px 9px;font-size:15px;cursor:pointer;color:var(--accent)">🔔</button>
       </div>
