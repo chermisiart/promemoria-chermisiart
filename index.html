@@ -148,6 +148,11 @@
   .cal-peek-importo { font-size:13px; color:var(--accent); margin-top:4px; font-weight:500; }
   @keyframes peekIn { from { opacity:0; transform:scale(0.92); } to { opacity:1; transform:scale(1); } }
   body.light-mode .cal-peek { background:#f0faf9; border-color:rgba(26,138,138,0.5); }
+  /* Ripeti evento personale */
+  .ripeti-giorni{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+  .ripeti-giorno{flex:1;min-width:42px;padding:9px 4px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer;font-size:13px}
+  .ripeti-giorno.attivo{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+  .ripeti-anteprima{font-size:13px;color:var(--muted);margin-top:8px}
   /* Modal evento */
   .cal-modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:200; display:flex; align-items:flex-end; justify-content:center; animation:fadeIn 0.15s ease; }
   .cal-modal { background:#0d2020; border:1.5px solid rgba(78,205,196,0.3); border-radius:20px 20px 0 0; width:100%; max-width:500px; padding:24px 20px 32px; max-height:85vh; overflow-y:auto; }
@@ -4830,7 +4835,8 @@ function calClickEvent(key) {
 let _calModalDate = null;
 let _calModalEditId = null;
 let _calSelectedColor = CAL_CLIENT_COLOR;
-let _calClientMode = 'search'; // 'search' | 'new' | 'nickname'
+let _calClientMode = 'search';
+let _lastSerieCount = 0; // 'search' | 'new' | 'nickname'
 
 function setCalClientMode(mode) {
   _calClientMode = mode;
@@ -4917,10 +4923,32 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
           <input id="cal-title" type="text" placeholder="es. Dentista, Palestra…" value="${ev.title || ''}">
         </div>
         <div class="row">
-          <div class="field"><label>Data</label><input id="cal-date-p" type="date" value="${_calModalDate || ev.date || ''}"></div>
+          <div class="field"><label>Data</label><input id="cal-date-p" type="date" value="${_calModalDate || ev.date || ''}" onchange="aggiornaAnteprimaRipeti()"></div>
           <div class="field"><label>Inizio</label><input id="cal-time-start-p" type="time" value="${prefillStart || ev.timeStart || ''}"></div>
           <div class="field"><label>Fine</label><input id="cal-time-end-p" type="time" value="${prefillEnd || ev.timeEnd || ''}"></div>
         </div>
+        ${_calModalEditId && ev.serieId ? `
+        <div class="field"><label>Questo evento fa parte di una serie</label>
+          <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-serie-scope" value="solo" checked style="width:auto"> Solo questo</label>
+          <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-serie-scope" value="successivi" style="width:auto"> Questo e i successivi</label>
+          <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-serie-scope" value="tutta" style="width:auto"> Tutta la serie</label>
+        </div>` : ''}
+        ${!_calModalEditId ? `
+        <div class="field">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400">
+            <input type="checkbox" id="cal-ripeti" onchange="toggleRipetiEvento()" style="width:auto;accent-color:var(--accent);cursor:pointer">
+            🔁 Ripeti evento
+          </label>
+          <div id="cal-ripeti-panel" style="display:none;margin-top:8px">
+            <label>Giorni della settimana</label>
+            <div class="ripeti-giorni" id="cal-ripeti-giorni">
+              ${[['Lun',1],['Mar',2],['Mer',3],['Gio',4],['Ven',5],['Sab',6],['Dom',0]].map(([nome,dow])=>`<button type="button" class="ripeti-giorno" data-dow="${dow}" onclick="toggleGiornoRipeti(this)">${nome}</button>`).join('')}
+            </div>
+            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="data" checked onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Fino al <input id="cal-ripeti-fino" type="date" onchange="aggiornaAnteprimaRipeti()" style="width:auto"></label>
+            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="volte" onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Per <input id="cal-ripeti-volte" type="number" min="1" max="100" value="4" oninput="aggiornaAnteprimaRipeti()" style="width:70px"> volte</label>
+            <div class="ripeti-anteprima" id="cal-ripeti-anteprima"></div>
+          </div>
+        </div>` : ''}
       </div>
       ${gcalToken ? `<div style="background:#ede8fc; border:1px solid #cfc0e8; border-radius:8px; padding:10px 14px; margin-top:12px; font-size:13px; color:#5020aa;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#5020aa;font-size:13px;text-transform:none;letter-spacing:0;margin:0;font-weight:400">
@@ -4965,7 +4993,76 @@ function closeCalModal() {
 }
 
 
+
+// ── Ripeti evento personale ──
+const RIPETI_MAX_OCCORRENZE = 100;
+function ripetiDateStr(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function calcolaDateRipetizione(dataInizio, giorni, modoFine, finoAl, volte){
+  if(!dataInizio || !giorni || !giorni.length) return [];
+  const start=new Date(dataInizio+'T12:00'); if(isNaN(start)) return [];
+  const out=[]; const cur=new Date(start);
+  const limite = modoFine==='data' && finoAl ? new Date(finoAl+'T12:00') : null;
+  const maxVolte = modoFine==='volte' ? Math.max(0, parseInt(volte,10)||0) : Infinity;
+  for(let i=0;i<366*3 && out.length<RIPETI_MAX_OCCORRENZE+1;i++){
+    if(limite && cur>limite) break;
+    if(giorni.includes(cur.getDay())) out.push(ripetiDateStr(cur));
+    if(out.length>=maxVolte) break;
+    cur.setDate(cur.getDate()+1);
+  }
+  return out;
+}
+function leggiConfigRipeti(){
+  const attivo=document.getElementById('cal-ripeti')?.checked===true;
+  if(!attivo) return null;
+  const giorni=Array.from(document.querySelectorAll('#cal-ripeti-giorni .ripeti-giorno.attivo')).map(b=>parseInt(b.dataset.dow,10));
+  const modo=document.querySelector('input[name="cal-ripeti-fine"]:checked')?.value||'data';
+  const fino=document.getElementById('cal-ripeti-fino')?.value||'';
+  const volte=parseInt(document.getElementById('cal-ripeti-volte')?.value||'0',10);
+  const data=document.getElementById('cal-date-p')?.value||'';
+  return {giorni,modo,fino,volte,date:calcolaDateRipetizione(data,giorni,modo,fino,volte)};
+}
+function fmtDataBreve(ds){return ds?new Date(ds+'T12:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):'';}
+function aggiornaAnteprimaRipeti(){
+  const box=document.getElementById('cal-ripeti-anteprima'); if(!box) return;
+  const cfg=leggiConfigRipeti(); if(!cfg){box.textContent='';return;}
+  if(!cfg.giorni.length){box.textContent='Scegli almeno un giorno della settimana.';return;}
+  if(cfg.modo==='data' && !cfg.fino){box.textContent='Scegli la data di fine.';return;}
+  if(cfg.modo==='volte' && (!cfg.volte||cfg.volte<1)){box.textContent='Indica quante volte ripeterlo.';return;}
+  if(!cfg.date.length){box.textContent='Nessun evento con queste scelte: controlla giorni e data di fine.';return;}
+  if(cfg.date.length>RIPETI_MAX_OCCORRENZE){box.textContent='Troppi eventi (massimo '+RIPETI_MAX_OCCORRENZE+'): accorcia il periodo.';return;}
+  box.textContent='Verranno creati '+cfg.date.length+' eventi, dal '+fmtDataBreve(cfg.date[0])+' al '+fmtDataBreve(cfg.date[cfg.date.length-1])+'.';
+}
+function toggleRipetiEvento(){
+  const panel=document.getElementById('cal-ripeti-panel'); const on=document.getElementById('cal-ripeti')?.checked===true;
+  if(panel) panel.style.display=on?'':'none';
+  if(on){
+    const data=document.getElementById('cal-date-p')?.value;
+    const attivi=document.querySelectorAll('#cal-ripeti-giorni .ripeti-giorno.attivo');
+    if(data && !attivi.length){
+      const dow=new Date(data+'T12:00').getDay();
+      document.querySelector('#cal-ripeti-giorni .ripeti-giorno[data-dow="'+dow+'"]')?.classList.add('attivo');
+    }
+    const fino=document.getElementById('cal-ripeti-fino');
+    if(fino && !fino.value && data){const d=new Date(data+'T12:00');d.setMonth(d.getMonth()+1);fino.value=ripetiDateStr(d);}
+  }
+  aggiornaAnteprimaRipeti();
+}
+function toggleGiornoRipeti(btn){btn.classList.toggle('attivo');aggiornaAnteprimaRipeti();}
+function conflittiRipetizione(date,timeStart,timeEnd){
+  if(!timeStart) return 0;
+  const fine=timeEnd||addMinutesToTime(timeStart,60);
+  return calEvents.filter(e=>date.includes(e.date)&&e.timeStart&&e.timeStart<fine&&(e.timeEnd||addMinutesToTime(e.timeStart,60))>timeStart).length;
+}
+function scopeSerieSelezionato(){
+  return document.querySelector('input[name="cal-serie-scope"]:checked')?.value||'solo';
+}
+function eventiSerieTarget(old,scope){
+  if(!old?.serieId) return [old];
+  return calEvents.filter(e=>e.serieId===old.serieId && (scope==='tutta' || (scope==='successivi' ? e.date>=old.date : e.id===old.id)));
+}
+
 function saveCalEvent() {
+  _lastSerieCount = 0;
   const isClient = isClientColor(_calSelectedColor);
   let ev;
   let _remindersRecreated = false;
@@ -5011,6 +5108,21 @@ function saveCalEvent() {
     const timeEnd = document.getElementById('cal-time-end-p')?.value;
     if (!title || !date) { showToast('⚠️ Compila titolo e data'); return; }
     ev = { type: 'personal', color: _calSelectedColor, title, date, timeStart, timeEnd };
+    const _oldPers = _calModalEditId ? calEvents.find(e => e.id === _calModalEditId) : null;
+    if (_oldPers) { ['note','nota','descrizione'].forEach(k=>{ if(_oldPers[k]!==undefined) ev[k]=_oldPers[k]; }); }
+    if (!_calModalEditId) {
+      const cfg = leggiConfigRipeti();
+      if (cfg) {
+        if (!cfg.giorni.length) { showToast('⚠️ Scegli almeno un giorno della settimana'); return; }
+        if (cfg.modo==='data' && !cfg.fino) { showToast('⚠️ Scegli la data di fine ripetizione'); return; }
+        if (cfg.modo==='volte' && (!cfg.volte || cfg.volte<1)) { showToast('⚠️ Indica quante volte ripeterlo'); return; }
+        if (!cfg.date.length) { showToast('⚠️ Nessun evento con queste scelte'); return; }
+        if (cfg.date.length > RIPETI_MAX_OCCORRENZE) { showToast('⚠️ Troppi eventi: massimo ' + RIPETI_MAX_OCCORRENZE + ', accorcia il periodo'); return; }
+        const conflitti = conflittiRipetizione(cfg.date, timeStart, timeEnd);
+        if (conflitti && !confirm('Attenzione: ' + conflitti + ' eventi esistenti si sovrappongono a questi orari. Creare comunque i ' + cfg.date.length + ' eventi?')) return;
+        ev._ripetiDate = cfg.date;
+      }
+    }
   }
 
   if (_calModalEditId) {
@@ -5079,7 +5191,23 @@ function saveCalEvent() {
 
       // Se già contabilizzato, aggiorna anche la voce di storico (prezzo incluso)
       syncStoricoAfterCalEventEdit(old, ev);
-      calEvents[idx] = ev;
+      if (old.serieId && ev.type === 'personal') {
+        const scope = scopeSerieSelezionato();
+        const deltaGiorni = Math.round((new Date(ev.date+'T12:00') - new Date(old.date+'T12:00')) / 86400000);
+        eventiSerieTarget(old, scope).forEach(target => {
+          const ti = calEvents.findIndex(e => e.id === target.id);
+          if (ti === -1) return;
+          const nd = new Date(target.date + 'T12:00'); nd.setDate(nd.getDate() + (scope==='solo' ? 0 : deltaGiorni));
+          calEvents[ti] = { ...target, title: ev.title, color: ev.color, timeStart: ev.timeStart, timeEnd: ev.timeEnd,
+            date: scope==='solo' ? ev.date : ripetiDateStr(nd),
+            serieId: scope==='solo' ? null : target.serieId };
+          ['note','nota','descrizione'].forEach(k=>{ if(ev[k]!==undefined) calEvents[ti][k]=ev[k]; });
+        });
+        ev = calEvents[idx];
+      } else {
+        if (old.serieId && ev.type !== 'personal') ev.serieId = null;
+        calEvents[idx] = ev;
+      }
     }
   } else {
     ev.id = 'ce_' + Date.now();
@@ -5119,7 +5247,18 @@ function saveCalEvent() {
       renderReminders();
       // Lo storico verrà aggiornato automaticamente il giorno dopo l'appuntamento
     }
-    calEvents.push(ev);
+    if (ev._ripetiDate && ev._ripetiDate.length) {
+      const serieId = 'serie_' + Date.now();
+      const base = { ...ev }; delete base._ripetiDate;
+      ev._ripetiDate.forEach((d, i) => {
+        calEvents.push({ ...base, id: 'ce_' + Date.now() + '_' + i, date: d, serieId, serieIndex: i });
+      });
+      ev = calEvents.find(e => e.serieId === serieId) || ev;
+      _lastSerieCount = calEvents.filter(e => e.serieId === serieId).length;
+    } else {
+      delete ev._ripetiDate;
+      calEvents.push(ev);
+    }
   }
 
   save(KEY_CAL_EVENTS, calEvents);
@@ -5147,7 +5286,7 @@ function saveCalEvent() {
   showToast(isClient
     ? (_remindersRecreated ? '✅ Appuntamento e promemoria creati!'
       : (ev.clientId ? '✅ Appuntamento salvato (promemoria invariati)' : '✅ Appuntamento salvato (nessun promemoria: cliente non collegato)'))
-    : '✅ Evento salvato!');
+    : (_lastSerieCount ? '✅ Creati ' + _lastSerieCount + ' eventi!' : '✅ Evento salvato!'));
 
   if (approvedRichiestaId) {
     richieste = richieste.filter(r => r.id !== approvedRichiestaId);
@@ -5162,21 +5301,27 @@ function addMinutesToTime(timeStr, minutes) {
 }
 
 function deleteCalEvent(id) {
-  if (!confirm('Eliminare questo evento?')) return;
   const ev = calEvents.find(e => e.id === id);
+  const scope = ev?.serieId ? scopeSerieSelezionato() : 'solo';
+  const targets = ev ? eventiSerieTarget(ev, scope) : [];
+  const msg = targets.length > 1
+    ? 'Eliminare ' + targets.length + ' eventi della serie (' + (scope==='tutta' ? 'tutta la serie' : 'questo e i successivi') + ')?'
+    : 'Eliminare questo evento?';
+  if (!confirm(msg)) return;
   const evDate = ev?.date;
-  // Cancella i promemoria pending collegati
-  if (ev?.reminderIds?.length) {
-    reminders = reminders.filter(r => !ev.reminderIds.includes(r.id) || r.status !== 'pending');
+  const targetIds = targets.map(e => e.id);
+  const reminderIds = targets.flatMap(e => e.reminderIds || []);
+  if (reminderIds.length) {
+    reminders = reminders.filter(r => !reminderIds.includes(r.id) || r.status !== 'pending');
     save(KEY_REMINDERS, reminders);
     renderReminders();
   }
-  calEvents = calEvents.filter(e => e.id !== id);
+  calEvents = calEvents.filter(e => !targetIds.includes(e.id));
   save(KEY_CAL_EVENTS, calEvents);
-  rimuoviUtilizzoBuonoPerEvento(id); // il residuo del buono torna disponibile
+  targetIds.forEach(tid => rimuoviUtilizzoBuonoPerEvento(tid));
   refreshCalendar(evDate);
   closeCalModal();
-  showToast('🗑 Evento eliminato');
+  showToast(targets.length > 1 ? '🗑 Eliminati ' + targets.length + ' eventi' : '🗑 Evento eliminato');
 }
 
 // ── Swipe orizzontale tra tab ──
