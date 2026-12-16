@@ -5,6 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
+<meta name="app-version" content="2026-12-16-ripeti-semplice">
+<meta http-equiv="Cache-Control" content="no-cache">
+<script>
+/* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
+   confronta la versione online e ricarica una sola volta con ?v=nuova.
+   Non tocca dati, service worker o notifiche; se un form e' aperto non ricarica. */
+(function(){
+  try{
+    if(!/^https?:$/.test(location.protocol)) return;
+    var current=document.querySelector('meta[name="app-version"]')?.content||'';
+    var key='chermisi_controllo_versione';
+    if(sessionStorage.getItem(key)===current) return;
+    sessionStorage.setItem(key,current);
+    var url=location.pathname+'?controllo-versione='+Date.now();
+    fetch(url,{cache:'no-store'}).then(function(r){return r.ok?r.text():'';}).then(function(html){
+      var m=html.match(/<meta name="app-version" content="([^"]+)"/);
+      if(!m||m[1]===current) return;
+      if(document.getElementById('cal-modal-overlay')) return;
+      var u=new URL(location.href); u.searchParams.set('v',m[1]);
+      location.replace(u.toString());
+    }).catch(function(){});
+  }catch(e){}
+})();
+</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -149,9 +173,6 @@
   @keyframes peekIn { from { opacity:0; transform:scale(0.92); } to { opacity:1; transform:scale(1); } }
   body.light-mode .cal-peek { background:#f0faf9; border-color:rgba(26,138,138,0.5); }
   /* Ripeti evento personale */
-  .ripeti-giorni{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
-  .ripeti-giorno{flex:1;min-width:42px;padding:9px 4px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer;font-size:13px}
-  .ripeti-giorno.attivo{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
   .ripeti-anteprima{font-size:13px;color:var(--muted);margin-top:8px}
   /* Modal evento */
   .cal-modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:200; display:flex; align-items:flex-end; justify-content:center; animation:fadeIn 0.15s ease; }
@@ -1198,8 +1219,8 @@ if ('serviceWorker' in navigator) {
   const swScope = isGitHubPages
     ? '/promemoria-chermisiart/'
     : '/';
-  navigator.serviceWorker.register(swPath, { scope: swScope })
-    .then(reg => { window._swRegistration = reg; })
+  navigator.serviceWorker.register(swPath, { scope: swScope, updateViaCache: 'none' })
+    .then(reg => { window._swRegistration = reg; reg.update().catch(()=>{}); })
     .catch(err => console.warn('SW registration failed:', err));
 }
 
@@ -4940,13 +4961,7 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
             🔁 Ripeti evento
           </label>
           <div id="cal-ripeti-panel" style="display:none;margin-top:8px">
-            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="data" checked onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Ripeti ogni giorno fino al <input id="cal-ripeti-fino" type="date" onchange="aggiornaAnteprimaRipeti()" style="width:auto"></label>
-            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="volte" onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Oppure per <input id="cal-ripeti-volte" type="number" min="1" max="100" value="4" oninput="aggiornaAnteprimaRipeti()" style="width:70px"> volte</label>
-            <label style="margin-top:8px">Giorni inclusi (tutti selezionati = ogni giorno)</label>
-            <div class="ripeti-giorni" id="cal-ripeti-giorni">
-              ${[['Lun',1],['Mar',2],['Mer',3],['Gio',4],['Ven',5],['Sab',6],['Dom',0]].map(([nome,dow])=>`<button type="button" class="ripeti-giorno attivo" data-dow="${dow}" onclick="toggleGiornoRipeti(this)">${nome}</button>`).join('')}
-            </div>
-            <div style="font-size:12px;color:var(--muted)">Lascia tutti i giorni selezionati per ripeterlo ogni giorno. Deseleziona un giorno solo se vuoi saltarlo.</div>
+            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400">Ripeti ogni giorno fino al <input id="cal-ripeti-fino" type="date" onchange="aggiornaAnteprimaRipeti()" style="width:auto"></label>
             <div class="ripeti-anteprima" id="cal-ripeti-anteprima"></div>
           </div>
         </div>` : ''}
@@ -4998,16 +5013,13 @@ function closeCalModal() {
 // ── Ripeti evento personale ──
 const RIPETI_MAX_OCCORRENZE = 100;
 function ripetiDateStr(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
-function calcolaDateRipetizione(dataInizio, giorni, modoFine, finoAl, volte){
-  if(!dataInizio || !giorni || !giorni.length) return [];
-  const start=new Date(dataInizio+'T12:00'); if(isNaN(start)) return [];
+function calcolaDateRipetizione(dataInizio, finoAl){
+  if(!dataInizio || !finoAl) return [];
+  const start=new Date(dataInizio+'T12:00'), limite=new Date(finoAl+'T12:00');
+  if(isNaN(start) || isNaN(limite) || limite<start) return [];
   const out=[]; const cur=new Date(start);
-  const limite = modoFine==='data' && finoAl ? new Date(finoAl+'T12:00') : null;
-  const maxVolte = modoFine==='volte' ? Math.max(0, parseInt(volte,10)||0) : Infinity;
-  for(let i=0;i<366*3 && out.length<RIPETI_MAX_OCCORRENZE+1;i++){
-    if(limite && cur>limite) break;
-    if(giorni.includes(cur.getDay())) out.push(ripetiDateStr(cur));
-    if(out.length>=maxVolte) break;
+  while(cur<=limite && out.length<RIPETI_MAX_OCCORRENZE+1){
+    out.push(ripetiDateStr(cur));
     cur.setDate(cur.getDate()+1);
   }
   return out;
@@ -5015,21 +5027,16 @@ function calcolaDateRipetizione(dataInizio, giorni, modoFine, finoAl, volte){
 function leggiConfigRipeti(){
   const attivo=document.getElementById('cal-ripeti')?.checked===true;
   if(!attivo) return null;
-  const giorni=Array.from(document.querySelectorAll('#cal-ripeti-giorni .ripeti-giorno.attivo')).map(b=>parseInt(b.dataset.dow,10));
-  const modo=document.querySelector('input[name="cal-ripeti-fine"]:checked')?.value||'data';
   const fino=document.getElementById('cal-ripeti-fino')?.value||'';
-  const volte=parseInt(document.getElementById('cal-ripeti-volte')?.value||'0',10);
   const data=document.getElementById('cal-date-p')?.value||'';
-  return {giorni,modo,fino,volte,date:calcolaDateRipetizione(data,giorni,modo,fino,volte)};
+  return {data,fino,date:calcolaDateRipetizione(data,fino)};
 }
 function fmtDataBreve(ds){return ds?new Date(ds+'T12:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):'';}
 function aggiornaAnteprimaRipeti(){
   const box=document.getElementById('cal-ripeti-anteprima'); if(!box) return;
   const cfg=leggiConfigRipeti(); if(!cfg){box.textContent='';return;}
-  if(!cfg.giorni.length){box.textContent='Seleziona almeno un giorno incluso.';return;}
-  if(cfg.modo==='data' && !cfg.fino){box.textContent='Scegli la data fino a cui ripeterlo ogni giorno.';return;}
-  if(cfg.modo==='volte' && (!cfg.volte||cfg.volte<1)){box.textContent='Indica quante volte ripeterlo.';return;}
-  if(!cfg.date.length){box.textContent='Nessun evento con queste scelte: controlla giorni inclusi e data di fine.';return;}
+  if(!cfg.fino){box.textContent='Scegli la data fino a cui ripeterlo ogni giorno.';return;}
+  if(cfg.fino<cfg.data){box.textContent='La data di fine è prima della data di inizio: scegli una data uguale o successiva.';return;}
   if(cfg.date.length>RIPETI_MAX_OCCORRENZE){box.textContent='Troppi eventi (massimo '+RIPETI_MAX_OCCORRENZE+'): accorcia il periodo.';return;}
   const elenco=cfg.date.length<=14 ? ': '+cfg.date.map(fmtDataBreve).join(', ') : ', dal '+fmtDataBreve(cfg.date[0])+' al '+fmtDataBreve(cfg.date[cfg.date.length-1]);
   box.textContent='Verranno creati '+cfg.date.length+' eventi'+elenco+'.';
@@ -5040,11 +5047,10 @@ function toggleRipetiEvento(){
   if(on){
     const data=document.getElementById('cal-date-p')?.value;
     const fino=document.getElementById('cal-ripeti-fino');
-    if(fino && !fino.value && data){const d=new Date(data+'T12:00');d.setMonth(d.getMonth()+1);fino.value=ripetiDateStr(d);}
+    if(fino && !fino.value && data) fino.value=data;
   }
   aggiornaAnteprimaRipeti();
 }
-function toggleGiornoRipeti(btn){btn.classList.toggle('attivo');aggiornaAnteprimaRipeti();}
 function conflittiRipetizione(date,timeStart,timeEnd){
   if(!timeStart) return 0;
   const fine=timeEnd||addMinutesToTime(timeStart,60);
@@ -5110,10 +5116,9 @@ function saveCalEvent() {
     if (!_calModalEditId) {
       const cfg = leggiConfigRipeti();
       if (cfg) {
-        if (!cfg.giorni.length) { showToast('⚠️ Seleziona almeno un giorno incluso'); return; }
-        if (cfg.modo==='data' && !cfg.fino) { showToast('⚠️ Scegli la data fino a cui ripeterlo ogni giorno'); return; }
-        if (cfg.modo==='volte' && (!cfg.volte || cfg.volte<1)) { showToast('⚠️ Indica quante volte ripeterlo'); return; }
-        if (!cfg.date.length) { showToast('⚠️ Nessun evento con queste scelte'); return; }
+        if (!cfg.fino) { showToast('⚠️ Scegli la data fino a cui ripeterlo ogni giorno'); return; }
+        if (cfg.fino < cfg.data) { showToast('⚠️ La data di fine è prima della data di inizio'); return; }
+        if (!cfg.date.length) { showToast('⚠️ Nessun evento con queste date'); return; }
         if (cfg.date.length > RIPETI_MAX_OCCORRENZE) { showToast('⚠️ Troppi eventi: massimo ' + RIPETI_MAX_OCCORRENZE + ', accorcia il periodo'); return; }
         const conflitti = conflittiRipetizione(cfg.date, timeStart, timeEnd);
         if (conflitti && !confirm('Attenzione: ' + conflitti + ' eventi esistenti si sovrappongono a questi orari. Creare comunque i ' + cfg.date.length + ' eventi?')) return;
