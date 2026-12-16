@@ -821,8 +821,7 @@
 
   <!-- ── BUONI ── -->
   <div id="panel-buoni" class="panel">
-    <div id="buoni-summary" style="margin-bottom:16px"></div>
-    <div class="card" id="card-new-buono">
+    <div class="card collapsed" id="card-new-buono">
       <div class="card-title" id="buono-form-title" onclick="toggleCard('card-new-buono')">🎟 Nuovo buono <span class="card-toggle">▾</span></div>
       <input type="hidden" id="buono-edit-id">
       <div class="row">
@@ -830,7 +829,7 @@
         <div class="field"><label>Data vendita</label><input id="buono-data" type="date" onchange="aggiornaScadenzaBuonoDefault()"></div>
       </div>
       <div class="row">
-        <div class="field"><label>Comprato da</label><input id="buono-compratore" type="text" list="buoni-clienti" placeholder="Chi l'ha comprato"></div>
+        <div class="field"><label>Acquistato da</label><input id="buono-compratore" type="text" list="buoni-clienti" placeholder="Chi l'ha acquistato"></div>
         <div class="field"><label>Per chi è</label><input id="buono-beneficiario" type="text" list="buoni-clienti" placeholder="Chi lo userà"></div>
       </div>
       <datalist id="buoni-clienti"></datalist>
@@ -2073,7 +2072,7 @@ function switchTab(tab, btn) {
   if (tab === 'stats') { initStatsYearSelect(); renderStats(); }
   if (tab === 'calendar') { initCalendar(); }
   if (tab === 'spese') { initSpeseFilters(); renderSpese(); }
-  if (tab === 'buoni') { renderBuoni(); }
+  if (tab === 'buoni') { if (!document.getElementById('buono-edit-id')?.value) document.getElementById('card-new-buono')?.classList.add('collapsed'); renderBuoni(); }
 }
 
 // Attende che il Service Worker sia registrato (max 5s).
@@ -3212,7 +3211,7 @@ function renderTemplates() {
 function rescheduleAll() {
   reminders.filter(r=>r.status==='pending').forEach(r=>{
     const client = clients.find(c=>c.id===r.clientId);
-    scheduleLocalNotification(r, client?.name);
+    scheduleLocalNotification(r, client?.name || r.clientName);
   });
 }
 
@@ -3512,7 +3511,7 @@ function deleteSeduta(clientId, sedutaId) {
 }
 
 // ── BUONI REGALO (2026-12-15) ──
-// Un buono = importo, data vendita, chi l'ha comprato, per chi è, scadenza
+// Un buono = importo, data vendita, chi l'ha acquistato, per chi è, scadenza
 // automatica in base all'importo (sotto €300: 6 mesi; da €300: 11 mesi),
 // modificabile. Nessun metodo di pagamento.
 // Alla creazione crea UNA entrata nello storico (sedute anonime, categoria
@@ -3554,6 +3553,8 @@ function normalizzaBuono(b) {
       .filter(u => u && buonoRound2(u.importo) > 0)
       .map(u => ({ id: String(u.id || uid()), calEventId: u.calEventId || null,
                    data: u.data || '', importo: buonoRound2(u.importo) })),
+    usato: b.usato === true,
+    usatoAt: b.usatoAt || '',
     promemoria: normalizzaPromemoriaBuono(b.promemoria),
     createdAt: b.createdAt || new Date().toISOString(),
   };
@@ -3587,7 +3588,7 @@ function buonoDisponibilePerEvento(b, calEventId) {
   return buonoRound2(buonoResiduo(b) + proprio);
 }
 function buonoStato(b, todayStr = buonoOggiStr()) {
-  if (buonoResiduo(b) <= 0) return 'esaurito';
+  if (b?.usato === true || buonoResiduo(b) <= 0) return 'esaurito';
   if (b.scadenza && b.scadenza < todayStr) return 'scaduto';
   return 'attivo';
 }
@@ -3613,7 +3614,7 @@ function buonoPromemoriaSendAt(b) {
   return data ? data + 'T09:00' : '';
 }
 function buonoDaAvvisare(b, todayStr = buonoOggiStr()) {
-  if (!b || buonoResiduo(b) <= 0 || !b.scadenza) return false;
+  if (!b || b.usato === true || buonoResiduo(b) <= 0 || !b.scadenza) return false;
   if (b.scadenza < todayStr) return false; // già scaduto
   if (buonoPromemoriaGestito(b)) return false;
   const sendAt = buonoPromemoriaSendAt(b);
@@ -3628,7 +3629,7 @@ function buonoTemplateMessaggio(listaTemplates = templates) {
   return (Array.isArray(listaTemplates) ? listaTemplates : []).find(t => t?.type === 'buono') || null;
 }
 // Il messaggio va al BENEFICIARIO (chi ha ricevuto il buono), non a chi
-// l'ha comprato: {nome}/[nome] = beneficiario. Testo modificabile nella
+// l'ha acquistato: {nome}/[nome] = beneficiario. Testo modificabile nella
 // scheda Msg, lista Messaggi salvati, 'Promemoria scadenza buono regalo'.
 function buonoMessaggioPromemoria(b, listaTemplates = templates) {
   const nome = String(b?.beneficiario || '').trim();
@@ -3666,7 +3667,7 @@ function buonoWaLink(b, listaClienti = clients) {
   return 'https://api.whatsapp.com/send?text=' + encodeURIComponent(msg);
 }
 function buonoReminderDesiderato(b) {
-  if (!b || buonoResiduo(b) <= 0 || !b.scadenza || b.scadenza < buonoOggiStr()) return null;
+  if (!b || b.usato === true || buonoResiduo(b) <= 0 || !b.scadenza || b.scadenza < buonoOggiStr()) return null;
   if (buonoPromemoriaGestito(b)) return null;
   const match = buonoMatchCliente(b.beneficiario);
   const message = buonoMessaggioPromemoria(b);
@@ -3687,7 +3688,14 @@ function buonoReminderDesiderato(b) {
     buonoId: b.id,
     sendAt: buonoPromemoriaSendAt(b),
     message,
+    // Stessi campi degli altri promemoria (addReminder/appuntamenti):
+    // la Cloud Function esistente li legge da Firestore senza dover
+    // conoscere i buoni, quando il beneficiario è un cliente collegato.
+    appointmentDate: b.scadenza,
+    appointmentTime: '',
+    endTime: '',
     trattamento: 'Buono regalo · residuo € ' + buonoResiduo(b).toFixed(2) + ' · scade il ' + b.scadenza,
+    seduta: '',
     status: 'pending',
     autoGenerated: true,
   };
@@ -3771,7 +3779,7 @@ function syncBuonoEntrataStorico(buono) {
   seduteAnonime.push({
     ...(found || { id: uid() }),
     buonoId: buono.id, data: buono.data, trattamento: 'Buono regalo',
-    note: 'Comprato da ' + buono.compratore + ' per ' + buono.beneficiario,
+    note: 'Acquistato da ' + buono.compratore + ' per ' + buono.beneficiario,
     importo: buonoRound2(buono.importo), categoria: 'buoni',
     clientName: buono.compratore, esterno: false,
   });
@@ -3925,6 +3933,7 @@ function resetBuonoForm() {
   if (title) title.innerHTML = '🎟 Nuovo buono <span class="card-toggle">▾</span>';
   const cancel = document.getElementById('buono-cancel-edit');
   if (cancel) cancel.style.display = 'none';
+  document.getElementById('card-new-buono')?.classList.add('collapsed');
 }
 function saveBuono() {
   const editId = document.getElementById('buono-edit-id')?.value || '';
@@ -3935,7 +3944,7 @@ function saveBuono() {
   let scadenza = document.getElementById('buono-scadenza')?.value || '';
   if (!(importo > 0)) { showToast('⚠️ Inserisci l\'importo del buono'); return; }
   if (!data) { showToast('⚠️ Inserisci la data di vendita'); return; }
-  if (!compratore) { showToast('⚠️ Inserisci chi l\'ha comprato'); return; }
+  if (!compratore) { showToast('⚠️ Inserisci chi l\'ha acquistato'); return; }
   if (!beneficiario) { showToast('⚠️ Inserisci per chi è il buono'); return; }
   if (!scadenza) scadenza = buonoScadenzaDefault(data, importo);
   if (scadenza < data) { showToast('⚠️ La scadenza è prima della data di vendita'); return; }
@@ -3953,7 +3962,7 @@ function saveBuono() {
     showToast('✅ Buono aggiornato!');
   } else {
     const buono = { id: uid(), importo, data, compratore, beneficiario, scadenza,
-                    utilizzi: [], createdAt: new Date().toISOString() };
+                    utilizzi: [], usato: false, usatoAt: '', createdAt: new Date().toISOString() };
     buoni.push(buono);
     save(KEY_BUONI, buoni);
     syncBuonoEntrataStorico(buono);
@@ -3980,11 +3989,24 @@ function editBuono(id) {
   document.getElementById('card-new-buono')?.classList.remove('collapsed');
   document.getElementById('card-new-buono')?.scrollIntoView({ behavior: 'smooth' });
 }
+// Segna usato: toglie il buono dalla circolazione senza cancellare
+// l'entrata nello storico e fermando il promemoria scadenza.
+// Riattiva annulla solo questo segno (gli utilizzi collegati restano).
+function segnaBuonoUsato(id, usato) {
+  const b = buoni.find(x => x.id === id);
+  if (!b) return;
+  b.usato = usato === true;
+  b.usatoAt = b.usato ? new Date().toISOString() : '';
+  save(KEY_BUONI, buoni);
+  sincronizzaPromemoriaBuoni();
+  renderBuoni();
+  showToast(b.usato ? '✅ Buono segnato come usato' : '↩ Buono riattivato');
+}
 function deleteBuono(id) {
   const b = buoni.find(x => x.id === id);
   if (!b) return;
   if ((b.utilizzi || []).length) {
-    showToast('⚠️ Buono già utilizzato: scollega prima gli appuntamenti collegati');
+    showToast('⚠️ Buono con utilizzi collegati: non si elimina, segnalo come usato');
     return;
   }
   if (!confirm('Eliminare il buono per ' + b.beneficiario + ' (€ ' + buonoRound2(b.importo).toFixed(2) + ')? Verrà rimossa anche la sua entrata dallo storico.')) return;
@@ -4008,7 +4030,7 @@ function buonoCardHTML(b, todayStr) {
   const badge = daAvvisare ? '<span style="color:#e0a030">🔔 da avvisare</span>'
     : stato === 'attivo' ? '<span style="color:#50c8a0">● attivo</span>'
     : stato === 'scaduto' ? '<span style="color:#e06060">● scaduto</span>'
-    : '<span style="color:var(--muted)">● esaurito</span>';
+    : b.usato === true ? '<span style="color:var(--muted)">● usato</span>' : '<span style="color:var(--muted)">● esaurito</span>';
   const usi = (b.utilizzi || []).slice().sort((x, y) => (x.data || '').localeCompare(y.data || '')).map(u => {
     const ev = calEvents.find(e => e.id === u.calEventId);
     return `<div style="font-size:11px;color:var(--muted);margin-top:2px">↳ usato € ${buonoRound2(u.importo).toFixed(2)} il ${buonoDataFmt(u.data)}${ev?.trattamento ? ' · ' + escHtml(ev.trattamento) : ''}</div>`;
@@ -4018,16 +4040,18 @@ function buonoCardHTML(b, todayStr) {
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">
       <div style="flex:1;min-width:0">
         <div style="font-size:15px;color:var(--text);font-weight:500">🎟 Per ${escHtml(b.beneficiario)}</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:2px">Comprato da ${escHtml(b.compratore)} · ${buonoDataFmt(b.data)}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px">Acquistato da ${escHtml(b.compratore)} · ${buonoDataFmt(b.data)}</div>
         <div style="font-size:12px;color:var(--muted);margin-top:2px">Scade il ${buonoDataFmt(b.scadenza)} · ${badge}</div>
         ${usi}
       </div>
       <div style="text-align:right;white-space:nowrap">
         <div style="font-size:16px;color:var(--accent);font-weight:600">€ ${residuo.toFixed(2)}</div>
-        <div style="font-size:11px;color:var(--muted)">residuo su € ${buonoRound2(b.importo).toFixed(2)}${usato > 0 ? ' · usato € ' + usato.toFixed(2) : ''}</div>
       </div>
     </div>
-    <div style="display:flex;gap:8px;margin-top:10px">
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      ${b.usato === true
+        ? `<button class="btn btn-primary btn-sm" onclick="segnaBuonoUsato(decodeURIComponent('${encId}'), false)">↩ Riattiva</button>`
+        : stato !== 'esaurito' ? `<button class="btn btn-primary btn-sm" onclick="segnaBuonoUsato(decodeURIComponent('${encId}'), true)">✓ Segna usato</button>` : ''}
       <button class="btn btn-ghost btn-sm" onclick="editBuono(decodeURIComponent('${encId}'))">✏️ Modifica</button>
       <button class="btn btn-danger btn-sm" onclick="deleteBuono(decodeURIComponent('${encId}'))">Elimina</button>
     </div>
@@ -4043,8 +4067,6 @@ function renderBuoni() {
   if (dataEl && !dataEl.value && !document.getElementById('buono-edit-id')?.value) resetBuonoForm();
 
   const todayStr = buonoOggiStr();
-  const in30 = new Date(); in30.setDate(in30.getDate() + 30);
-  const in30Str = buonoOggiStr(in30);
   const attivi = buoni.filter(b => buonoStato(b, todayStr) === 'attivo')
     .sort((a, b) => (a.scadenza || '').localeCompare(b.scadenza || ''));
   const scaduti = buoni.filter(b => buonoStato(b, todayStr) === 'scaduto')
@@ -4052,29 +4074,6 @@ function renderBuoni() {
   const esauriti = buoni.filter(b => buonoStato(b, todayStr) === 'esaurito')
     .sort((a, b) => (b.data || '').localeCompare(a.data || ''));
   const daAvvisare = attivi.filter(b => buonoDaAvvisare(b, todayStr));
-  const residuoAttivo = buonoRound2(attivi.reduce((t, b) => t + buonoResiduo(b), 0));
-  const inScadenza = attivi.filter(b => b.scadenza && b.scadenza <= in30Str);
-  const residuoScaduti = buonoRound2(scaduti.reduce((t, b) => t + buonoResiduo(b), 0));
-
-  const summary = document.getElementById('buoni-summary');
-  if (summary) summary.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap">
-    <div style="flex:1;min-width:130px;background:rgba(78,205,196,0.08);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">
-      <div style="font-size:10px;color:var(--muted);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:4px">Buoni attivi</div>
-      <div style="font-size:20px;color:var(--accent);font-weight:600">${attivi.length}</div>
-    </div>
-    <div style="flex:1;min-width:130px;background:rgba(78,205,196,0.08);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">
-      <div style="font-size:10px;color:var(--muted);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:4px">Residuo da utilizzare</div>
-      <div style="font-size:20px;color:var(--accent);font-weight:600">€ ${residuoAttivo.toFixed(2)}</div>
-    </div>
-    <div style="flex:1;min-width:130px;background:rgba(224,160,48,0.10);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">
-      <div style="font-size:10px;color:var(--muted);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:4px">🔔 Da avvisare</div>
-      <div style="font-size:20px;color:${daAvvisare.length ? '#e0a030' : 'var(--text)'};font-weight:600">${daAvvisare.length}</div>
-    </div>
-    <div style="flex:1;min-width:130px;background:rgba(78,205,196,0.08);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">
-      <div style="font-size:10px;color:var(--muted);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:4px">In scadenza (30 gg)</div>
-      <div style="font-size:20px;color:${inScadenza.length ? '#e0a030' : 'var(--text)'};font-weight:600">${inScadenza.length}</div>
-    </div>
-  </div>${scaduti.length ? `<div style="font-size:12px;color:#e06060;margin-top:8px">⚠️ ${scaduti.length} buono/i scaduto/i con residuo € ${residuoScaduti.toFixed(2)}</div>` : ''}`;
 
   const count = document.getElementById('buoni-count');
   if (count) count.textContent = buoni.length ? buoni.length + ' totali' : '';
@@ -4092,7 +4091,7 @@ function renderBuoni() {
         </div>
       </div>`).join('') : '';
   list.innerHTML = buoni.length
-    ? avvisiHTML + sezione('Attivi', attivi) + sezione('Scaduti', scaduti) + sezione('Esauriti', esauriti)
+    ? avvisiHTML + sezione('Attivi', attivi) + sezione('Scaduti', scaduti) + sezione('Usati', esauriti)
     : '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">Nessun buono registrato. Inserisci il primo qui sopra, anche quelli già fuori con la loro data.</div>';
 }
 
@@ -4862,16 +4861,6 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
       `<option value="${c.id}"${ev.clientId === c.id ? ' selected' : ''}>${c.name}</option>`
     ).join('');
 
-  const todayStrBuoni = buonoOggiStr();
-  const buoniOptions = '<option value="">— Nessun buono —</option>' + buoni
-    .filter(b => buonoDisponibilePerEvento(b, ev.id || null) > 0 || b.id === ev.buonoId)
-    .sort((a, b) => (a.scadenza || '').localeCompare(b.scadenza || ''))
-    .map(b => {
-      const disp = buonoDisponibilePerEvento(b, ev.id || null);
-      const scad = b.scadenza && b.scadenza < todayStrBuoni ? ' · ⚠️ scaduto' : ' · scade ' + buonoDataFmt(b.scadenza);
-      return `<option value="${escHtml(b.id)}"${ev.buonoId === b.id ? ' selected' : ''}>🎟 Per ${escHtml(b.beneficiario)} — residuo € ${disp.toFixed(2)}${scad}</option>`;
-    }).join('');
-
   const html = `
   <div class="cal-modal-overlay" id="cal-modal-overlay" onclick="if(event.target===this)closeCalModal()">
     <div class="cal-modal">
@@ -4915,15 +4904,7 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
           <div class="field"><label>Inizio</label><input id="cal-time-start" type="time" value="${prefillStart || ev.timeStart || ''}"></div>
           <div class="field"><label>Fine</label><input id="cal-time-end" type="time" value="${prefillEnd || ev.timeEnd || ''}"></div>
         </div>
-        <div class="field"><label>Prezzo (€)</label><input id="cal-importo" type="number" min="0" step="0.5" inputmode="decimal" placeholder="es. 35" value="${ev.importo || ''}" onchange="aggiornaBuonoAppuntamentoUI(false)"></div>
-        <div class="field"><label>🎟 Pagato con buono</label>
-          <select id="cal-buono" onchange="aggiornaBuonoAppuntamentoUI(true)">${buoniOptions}</select>
-          <div id="cal-buono-uso-wrap" style="display:${ev.buonoId ? '' : 'none'};margin-top:8px">
-            <label>Importo da scalare dal buono (€)</label>
-            <input id="cal-buono-importo" type="number" min="0" step="0.01" inputmode="decimal" value="${ev.buonoImporto || ''}" onchange="aggiornaBuonoAppuntamentoUI(false)">
-            <div class="hint" id="cal-buono-hint"></div>
-          </div>
-        </div>
+        <div class="field"><label>Prezzo (€)</label><input id="cal-importo" type="number" min="0" step="0.5" inputmode="decimal" placeholder="es. 35" value="${ev.importo || ''}"></div>
         <div class="field">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400">
             <input type="checkbox" id="cal-pagato" ${ev.pagato ? 'checked' : ''} style="width:auto;accent-color:var(--accent);cursor:pointer">
@@ -4984,37 +4965,6 @@ function closeCalModal() {
 }
 
 
-function aggiornaBuonoAppuntamentoUI(impostaDefault) {
-  const sel = document.getElementById('cal-buono');
-  const wrap = document.getElementById('cal-buono-uso-wrap');
-  const usoEl = document.getElementById('cal-buono-importo');
-  const hint = document.getElementById('cal-buono-hint');
-  const pagatoEl = document.getElementById('cal-pagato');
-  if (!sel || !wrap || !usoEl) return;
-  const buono = buoni.find(b => b.id === sel.value);
-  if (!buono) {
-    wrap.style.display = 'none';
-    usoEl.value = '';
-    if (pagatoEl) pagatoEl.disabled = false;
-    return;
-  }
-  wrap.style.display = '';
-  const prezzo = parseFloat(document.getElementById('cal-importo')?.value || '0') || 0;
-  const disponibile = buonoDisponibilePerEvento(buono, _calModalEditId);
-  if (impostaDefault || !(parseFloat(usoEl.value) > 0)) {
-    usoEl.value = Math.min(disponibile, prezzo > 0 ? prezzo : disponibile).toFixed(2);
-  }
-  const uso = buonoRound2(usoEl.value);
-  const residuoDopo = buonoRound2(disponibile - uso);
-  const resta = buonoRound2(Math.max(0, prezzo - uso));
-  if (hint) hint.textContent = 'Residuo buono dopo: € ' + residuoDopo.toFixed(2)
-    + (resta > 0 ? ' · resta da incassare € ' + resta.toFixed(2) : ' · appuntamento coperto, già pagato con buono');
-  if (pagatoEl) {
-    pagatoEl.checked = prezzo > 0 && uso >= prezzo - 0.005;
-    pagatoEl.disabled = true; // con buono, "già pagato" dipende dalla copertura
-  }
-}
-
 function saveCalEvent() {
   const isClient = isClientColor(_calSelectedColor);
   let ev;
@@ -5025,23 +4975,15 @@ function saveCalEvent() {
     const timeStart = document.getElementById('cal-time-start')?.value;
     const timeEnd = document.getElementById('cal-time-end')?.value;
     const importo = parseFloat(document.getElementById('cal-importo')?.value || '0') || 0;
-    let pagato = document.getElementById('cal-pagato')?.checked === true;
-    const buonoId = document.getElementById('cal-buono')?.value || '';
-    let buonoImporto = 0;
+    const pagato = document.getElementById('cal-pagato')?.checked === true;
+    // Niente selettore buono nel form (richiesta Lory 2026-12-16): basta
+    // 'Già pagato'. Un eventuale collegamento buono già esistente su un
+    // vecchio appuntamento viene conservato tale e quale, così utilizzi
+    // e residuo non si rompono modificando l'appuntamento.
+    const _evPrecedente = _calModalEditId ? calEvents.find(e => e.id === _calModalEditId) : null;
+    const buonoId = _evPrecedente?.buonoId || '';
+    const buonoImporto = buonoRound2(_evPrecedente?.buonoImporto);
     if (!date || !timeStart) { showToast('⚠️ Compila data e ora inizio'); return; }
-    if (buonoId) {
-      const buono = buoni.find(b => b.id === buonoId);
-      if (!buono) { showToast('⚠️ Buono non trovato'); return; }
-      buonoImporto = buonoRound2(document.getElementById('cal-buono-importo')?.value);
-      const disponibile = buonoDisponibilePerEvento(buono, _calModalEditId);
-      if (!(importo > 0)) { showToast('⚠️ Inserisci il prezzo per usare il buono'); return; }
-      if (!(buonoImporto > 0)) { showToast('⚠️ Inserisci quanto scalare dal buono'); return; }
-      if (buonoImporto > importo + 0.005) { showToast('⚠️ Non puoi scalare più del prezzo (€ ' + importo.toFixed(2) + ')'); return; }
-      if (buonoImporto > disponibile + 0.005) { showToast('⚠️ Residuo buono insufficiente: € ' + disponibile.toFixed(2)); return; }
-      if (buono.scadenza && buono.scadenza < buonoOggiStr()
-          && !confirm('Questo buono è scaduto il ' + buonoDataFmt(buono.scadenza) + '. Usarlo comunque?')) return;
-      pagato = buonoImporto >= importo - 0.005;
-    }
 
     let clientId = '', clientNameFree = '';
     if (_calClientMode === 'new') {
@@ -6169,7 +6111,7 @@ setTimeout(() => {
     history.replaceState({}, '', location.pathname);
     sincronizzaPromemoriaBuoni();
     const b = buoni.find(x => x.id === buonoPopupId);
-    if (b && buonoResiduo(b) > 0 && !buonoPromemoriaGestito(b)) { mostraPopupPromemoriaBuono(b); return; }
+    if (b && b.usato !== true && buonoResiduo(b) > 0 && !buonoPromemoriaGestito(b)) { mostraPopupPromemoriaBuono(b); return; }
   }
   controllaPromemoriaBuoniPopup();
 }, 800);
