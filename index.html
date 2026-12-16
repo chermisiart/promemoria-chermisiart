@@ -4940,12 +4940,13 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
             🔁 Ripeti evento
           </label>
           <div id="cal-ripeti-panel" style="display:none;margin-top:8px">
-            <label>Giorni della settimana</label>
+            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="data" checked onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Ripeti ogni giorno fino al <input id="cal-ripeti-fino" type="date" onchange="aggiornaAnteprimaRipeti()" style="width:auto"></label>
+            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="volte" onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Oppure per <input id="cal-ripeti-volte" type="number" min="1" max="100" value="4" oninput="aggiornaAnteprimaRipeti()" style="width:70px"> volte</label>
+            <label style="margin-top:8px">Giorni inclusi (tutti selezionati = ogni giorno)</label>
             <div class="ripeti-giorni" id="cal-ripeti-giorni">
-              ${[['Lun',1],['Mar',2],['Mer',3],['Gio',4],['Ven',5],['Sab',6],['Dom',0]].map(([nome,dow])=>`<button type="button" class="ripeti-giorno" data-dow="${dow}" onclick="toggleGiornoRipeti(this)">${nome}</button>`).join('')}
+              ${[['Lun',1],['Mar',2],['Mer',3],['Gio',4],['Ven',5],['Sab',6],['Dom',0]].map(([nome,dow])=>`<button type="button" class="ripeti-giorno attivo" data-dow="${dow}" onclick="toggleGiornoRipeti(this)">${nome}</button>`).join('')}
             </div>
-            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="data" checked onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Fino al <input id="cal-ripeti-fino" type="date" onchange="aggiornaAnteprimaRipeti()" style="width:auto"></label>
-            <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400"><input type="radio" name="cal-ripeti-fine" value="volte" onchange="aggiornaAnteprimaRipeti()" style="width:auto"> Per <input id="cal-ripeti-volte" type="number" min="1" max="100" value="4" oninput="aggiornaAnteprimaRipeti()" style="width:70px"> volte</label>
+            <div style="font-size:12px;color:var(--muted)">Lascia tutti i giorni selezionati per ripeterlo ogni giorno. Deseleziona un giorno solo se vuoi saltarlo.</div>
             <div class="ripeti-anteprima" id="cal-ripeti-anteprima"></div>
           </div>
         </div>` : ''}
@@ -5025,23 +5026,19 @@ function fmtDataBreve(ds){return ds?new Date(ds+'T12:00').toLocaleDateString('it
 function aggiornaAnteprimaRipeti(){
   const box=document.getElementById('cal-ripeti-anteprima'); if(!box) return;
   const cfg=leggiConfigRipeti(); if(!cfg){box.textContent='';return;}
-  if(!cfg.giorni.length){box.textContent='Scegli almeno un giorno della settimana.';return;}
-  if(cfg.modo==='data' && !cfg.fino){box.textContent='Scegli la data di fine.';return;}
+  if(!cfg.giorni.length){box.textContent='Seleziona almeno un giorno incluso.';return;}
+  if(cfg.modo==='data' && !cfg.fino){box.textContent='Scegli la data fino a cui ripeterlo ogni giorno.';return;}
   if(cfg.modo==='volte' && (!cfg.volte||cfg.volte<1)){box.textContent='Indica quante volte ripeterlo.';return;}
-  if(!cfg.date.length){box.textContent='Nessun evento con queste scelte: controlla giorni e data di fine.';return;}
+  if(!cfg.date.length){box.textContent='Nessun evento con queste scelte: controlla giorni inclusi e data di fine.';return;}
   if(cfg.date.length>RIPETI_MAX_OCCORRENZE){box.textContent='Troppi eventi (massimo '+RIPETI_MAX_OCCORRENZE+'): accorcia il periodo.';return;}
-  box.textContent='Verranno creati '+cfg.date.length+' eventi, dal '+fmtDataBreve(cfg.date[0])+' al '+fmtDataBreve(cfg.date[cfg.date.length-1])+'.';
+  const elenco=cfg.date.length<=14 ? ': '+cfg.date.map(fmtDataBreve).join(', ') : ', dal '+fmtDataBreve(cfg.date[0])+' al '+fmtDataBreve(cfg.date[cfg.date.length-1]);
+  box.textContent='Verranno creati '+cfg.date.length+' eventi'+elenco+'.';
 }
 function toggleRipetiEvento(){
   const panel=document.getElementById('cal-ripeti-panel'); const on=document.getElementById('cal-ripeti')?.checked===true;
   if(panel) panel.style.display=on?'':'none';
   if(on){
     const data=document.getElementById('cal-date-p')?.value;
-    const attivi=document.querySelectorAll('#cal-ripeti-giorni .ripeti-giorno.attivo');
-    if(data && !attivi.length){
-      const dow=new Date(data+'T12:00').getDay();
-      document.querySelector('#cal-ripeti-giorni .ripeti-giorno[data-dow="'+dow+'"]')?.classList.add('attivo');
-    }
     const fino=document.getElementById('cal-ripeti-fino');
     if(fino && !fino.value && data){const d=new Date(data+'T12:00');d.setMonth(d.getMonth()+1);fino.value=ripetiDateStr(d);}
   }
@@ -5113,8 +5110,8 @@ function saveCalEvent() {
     if (!_calModalEditId) {
       const cfg = leggiConfigRipeti();
       if (cfg) {
-        if (!cfg.giorni.length) { showToast('⚠️ Scegli almeno un giorno della settimana'); return; }
-        if (cfg.modo==='data' && !cfg.fino) { showToast('⚠️ Scegli la data di fine ripetizione'); return; }
+        if (!cfg.giorni.length) { showToast('⚠️ Seleziona almeno un giorno incluso'); return; }
+        if (cfg.modo==='data' && !cfg.fino) { showToast('⚠️ Scegli la data fino a cui ripeterlo ogni giorno'); return; }
         if (cfg.modo==='volte' && (!cfg.volte || cfg.volte<1)) { showToast('⚠️ Indica quante volte ripeterlo'); return; }
         if (!cfg.date.length) { showToast('⚠️ Nessun evento con queste scelte'); return; }
         if (cfg.date.length > RIPETI_MAX_OCCORRENZE) { showToast('⚠️ Troppi eventi: massimo ' + RIPETI_MAX_OCCORRENZE + ', accorcia il periodo'); return; }
