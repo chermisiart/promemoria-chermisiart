@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
-<meta name="app-version" content="2026-12-16-ripeti-semplice">
+<meta name="app-version" content="2026-12-17-richiamo-invisibile">
 <meta http-equiv="Cache-Control" content="no-cache">
 <script>
 /* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
@@ -2904,10 +2904,18 @@ function confirmExtraReminders() {
 }
 
 function scheduleLocalNotification(reminder, clientName) {
+  if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
+  const _cur = reminders.find(r => r.id === reminder.id);
+  if (_cur && _cur.status !== 'pending') return; // richiamo coperto da appuntamento futuro: invisibile, nessuna notifica
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const delay = new Date(reminder.sendAt) - new Date();
   if (delay <= 0 || delay > 7*24*60*60*1000) return; // max 7 giorni
   setTimeout(() => {
+    // Ricontrollo al momento dovuto: se nel frattempo ha riprenotato lo
+    // stesso trattamento, il richiamo non deve partire.
+    if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
+    const _ora = reminders.find(r => r.id === reminder.id);
+    if (!_ora || _ora.status !== 'pending') { renderReminders(); return; }
     // Stessa linea della notifica push: titolo/corpo identici, tocco ->
     // WhatsApp nella chat del cliente; senza numero sicuro (buono) ->
     // app sul pop-up buono, mai un destinatario inventato.
@@ -2986,8 +2994,10 @@ function saveEditReminder() {
 }
 
 function openWa(id) {
+  if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
   const r = reminders.find(x => x.id === id);
   if (!r) return;
+  if (r.status === 'suspended') { renderReminders(); return; } // coperto: nessun avviso, nessun WhatsApp
   if (r.type === 'buono' && r.buonoId) { apriWhatsAppBuono(r.buonoId); renderReminders(); return; }
   const client = clients.find(c => c.id === r.clientId);
   const link = waLink(client?.phone, r.message);
@@ -3004,7 +3014,12 @@ function copyMsg(id) {
 }
 
 function renderReminders() {
-  const sorted = [...reminders].sort((a,b)=>new Date(a.sendAt)-new Date(b.sendAt));
+  if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
+  // I richiami coperti da un appuntamento futuro (status 'suspended')
+  // sono solo interni, per un'eventuale riattivazione: non devono
+  // comparire in lista, nei conteggi o nella ricerca. Nessun avviso.
+  const visibili = reminders.filter(r => r.status !== 'suspended');
+  const sorted = [...visibili].sort((a,b)=>new Date(a.sendAt)-new Date(b.sendAt));
   document.getElementById('pending-count').textContent = sorted.filter(r=>r.status==='pending').length+' in attesa';
   const el = document.getElementById('reminders-list');
   if (!sorted.length) { el.innerHTML='<div class="empty">Nessun promemoria ancora. Aggiungine uno sopra ✨</div>'; return; }
@@ -3235,6 +3250,7 @@ function renderTemplates() {
 
 // ── Riprogramma notifiche esistenti all'avvio ──
 function rescheduleAll() {
+  if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
   reminders.filter(r=>r.status==='pending').forEach(r=>{
     const client = clients.find(c=>c.id===r.clientId);
     scheduleLocalNotification(r, client?.name || r.clientName);
@@ -5283,6 +5299,11 @@ function saveCalEvent() {
   // (catturato PRIMA di chiudere il modal, che azzera _approvingRichiestaId se annullato)
   const approvedRichiestaId = _approvingRichiestaId;
 
+  // Appuntamento futuro creato/modificato: sospendi i richiami automatici
+  // già coperti; se spostato nel passato/cambiato trattamento, riattiva
+  // quelli non più coperti (una sola volta, senza doppioni).
+  if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
+  renderReminders();
   refreshCalendar(ev.date);
   closeCalModal();
   showToast(isClient
@@ -5320,6 +5341,10 @@ function deleteCalEvent(id) {
   }
   calEvents = calEvents.filter(e => !targetIds.includes(e.id));
   save(KEY_CAL_EVENTS, calEvents);
+  // Se era l'appuntamento che copriva un richiamo sospeso, il richiamo
+  // torna pendente una sola volta (se non resta un altro appuntamento coperto).
+  if (typeof sincronizzaRichiamiFollowup === 'function') sincronizzaRichiamiFollowup();
+  renderReminders();
   targetIds.forEach(tid => rimuoviUtilizzoBuonoPerEvento(tid));
   refreshCalendar(evDate);
   closeCalModal();
@@ -5495,6 +5520,93 @@ function scheduleBirthdayReminders() {
   if (changed) save(KEY_REMINDERS, reminders);
 }
 
+
+// ── Richiamo vs appuntamento futuro già prenotato ──
+// Se la cliente ha già un appuntamento futuro per lo stesso trattamento,
+// il richiamo automatico non deve partire: viene SOSPESO (status
+// 'suspended', non 'pending', quindi né lista da inviare né notifiche né
+// Cloud Function lo trattano come dovuto). Se quell'appuntamento viene
+// cancellato/spostato nel passato, torna pendente una sola volta.
+// Un trattamento per un'altra persona ("Pedicure marito") non copre il
+// richiamo personale della cliente.
+const RICHIAMO_ALTRE_PERSONE = ['marito','moglie','figlia','figlio','figlie','figli','mamma','papà','papa','madre','padre','sorella','fratello','nonna','nonno','amica','amico','compagno','compagna','partner','bambina','bambino'];
+function categorieTrattamentoPersonale(trattamento) {
+  // Divide in segmenti ("Pedicure curativo + pedicure marito") e scarta i
+  // segmenti riferiti a un'altra persona.
+  const segmenti = String(trattamento || '').toLowerCase().split(/[+,\/;]|\s+e\s+/);
+  const ids = new Set();
+  segmenti.forEach(seg => {
+    if (RICHIAMO_ALTRE_PERSONE.some(w => new RegExp('(^|[^a-zàèéìòù])' + w + '([^a-zàèéìòù]|$)').test(seg))) return;
+    detectFollowupCategories(seg).forEach(c => ids.add(c.id));
+  });
+  return [...ids];
+}
+function categorieCoperteDaAppuntamentiFuturi(clientId, now = new Date()) {
+  const oggi = dateToYMD(now);
+  const ids = new Set();
+  calEvents.forEach(ev => {
+    if (ev.type !== 'client' || ev.clientId !== clientId || !ev.date || ev.date < oggi) return;
+    if (ev.date === oggi && ev.timeStart) {
+      const fine = ev.timeEnd || addMinutesToTime(ev.timeStart, 60);
+      const ora = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+      if (fine <= ora) return; // già finito oggi
+    }
+    categorieTrattamentoPersonale(ev.trattamento).forEach(id => ids.add(id));
+  });
+  return ids;
+}
+let _syncRichiamiInCorso = false;
+function sincronizzaRichiamiFollowup(now = new Date()) {
+  if (_syncRichiamiInCorso) return false;
+  _syncRichiamiInCorso = true;
+  let changed = false;
+  try {
+    reminders = reminders.map(r => {
+      if (r.type !== 'followup' || !r.autoGenerated) return r; // manuali intatti
+      if (r.status !== 'pending' && r.status !== 'suspended') return r;
+      const catIds = [...new Set([...(Array.isArray(r.categorieIds) ? r.categorieIds : []),
+        ...(Array.isArray(r.categorieIdsSospese) ? r.categorieIdsSospese : [])])];
+      if (!catIds.length) catIds.push(...categorieTrattamentoPersonale(r.trattamento));
+      if (!catIds.length) return r;
+      const coperte = categorieCoperteDaAppuntamentiFuturi(r.clientId, now);
+      const restanti = catIds.filter(id => !coperte.has(id));
+      if (!restanti.length) {
+        if (r.status !== 'suspended') { changed = true; return { ...r, categorieIds: catIds, status: 'suspended', sospesoPerAppuntamento: true }; }
+        return r;
+      }
+      // Copertura parziale: il richiamo resta solo per le categorie non coperte.
+      let out = r;
+      if (restanti.length !== catIds.length) {
+        const nomi = restanti.map(id => (followupRules.find(c => c.id === id)?.nome || id).toLowerCase());
+        const client = clients.find(c => c.id === r.clientId);
+        const firstName = (client?.name || '').split(' ')[0];
+        out = { ...out, categorieIds: restanti, categorieIdsSospese: catIds.filter(id => coperte.has(id)), trattamento: joinItalian(nomi),
+          message: `Ciao ${firstName}! Ti invio un promemoria per ricordarti che è il momento di riprogrammare il tuo appuntamento per ${joinItalian(nomi)} — la settimana prossima sarebbe il momento giusto per mantenere i risultati al meglio 😊 Fammi sapere quando sei disponibile. A presto!` };
+        changed = true;
+      }
+      if (restanti.length === catIds.length && Array.isArray(out.categorieIdsSospese) && out.categorieIdsSospese.length) {
+        const nomi = catIds.map(id => (followupRules.find(c => c.id === id)?.nome || id).toLowerCase());
+        const client = clients.find(c => c.id === r.clientId);
+        const firstName = (client?.name || '').split(' ')[0];
+        out = { ...out, categorieIds: catIds, categorieIdsSospese: [], trattamento: joinItalian(nomi),
+          message: `Ciao ${firstName}! Ti invio un promemoria per ricordarti che è il momento di riprogrammare il tuo appuntamento per ${joinItalian(nomi)} — la settimana prossima sarebbe il momento giusto per mantenere i risultati al meglio 😊 Fammi sapere quando sei disponibile. A presto!` };
+        changed = true;
+      }
+      if (out.status === 'suspended') {
+        // Non più coperta: torna pendente una sola volta. Se la data
+        // originale è passata, diventa dovuta oggi alle 10:00.
+        const oggi10 = dateToYMD(now) + 'T10:00';
+        out = { ...out, status: 'pending', sospesoPerAppuntamento: false,
+          sendAt: (!out.sendAt || out.sendAt < oggi10) ? oggi10 : out.sendAt };
+        changed = true;
+      }
+      return out;
+    });
+    if (changed) save(KEY_REMINDERS, reminders);
+  } finally { _syncRichiamiInCorso = false; }
+  return changed;
+}
+
 // Crea/aggiorna il promemoria di follow-up automatico per una seduta appena registrata.
 // Se il trattamento comprende più categorie con cadenza (es. "mani e piedi"), crea UN solo
 // messaggio consolidato invece di uno per categoria, e sostituisce eventuali follow-up
@@ -5506,7 +5618,7 @@ function scheduleFollowupForSeduta(clientId, trattamento, dataStr) {
     clients[clientIdx] = { ...clients[clientIdx], richiamoCount: 0, richiamoLastSentAt: null };
     save(KEY_CLIENTS, clients);
   }
-  const cats = detectFollowupCategories(trattamento);
+  const cats = followupRules.filter(rule => categorieTrattamentoPersonale(trattamento).includes(rule.id));
   if (!cats.length || !dataStr) return;
   const client = clients.find(c => c.id === clientId);
   const sessionDate = new Date(dataStr + 'T00:00:00');
@@ -5528,11 +5640,13 @@ function scheduleFollowupForSeduta(clientId, trattamento, dataStr) {
   // Sostituisce SOLO i follow-up (stage 1) pendenti che riguardano almeno uno degli stessi trattamenti:
   // così una ceretta non cancella un promemoria di microblading in sospeso per mesi, e viceversa.
   reminders = reminders.filter(r => !(
-    r.clientId === clientId && r.type === 'followup' && r.status === 'pending' && r.autoGenerated &&
+    r.clientId === clientId && r.type === 'followup' && (r.status === 'pending' || r.status === 'suspended') && r.autoGenerated &&
     Array.isArray(r.categorieIds) && r.categorieIds.some(id => catIds.includes(id))
   ));
+  const _giaCoperta = catIds.every(id => categorieCoperteDaAppuntamentiFuturi(clientId).has(id));
   reminders.push({ id:uid(), clientId, type:'followup', templateId:'', sendAt, message:msg,
-    trattamento: trattList, categorieIds: catIds, status:'pending', autoGenerated:true, createdAt:new Date().toISOString() });
+    trattamento: trattList, categorieIds: catIds, status: _giaCoperta ? 'suspended' : 'pending',
+    sospesoPerAppuntamento: _giaCoperta, autoGenerated:true, createdAt:new Date().toISOString() });
   save(KEY_REMINDERS, reminders);
   // Spegne anche eventuali "sveglie" invisibili (stage 2/3, gestite dalla Cloud Function)
   // per gli stessi trattamenti: la cliente è tornata, la sequenza di richiami riparte da zero.
@@ -6139,20 +6253,21 @@ function getClientiDaRecuperare() {
       });
     });
     if (!Object.keys(perCategoria).length) return;
-    const haFuturo = calEvents.some(ev => ev.type === 'client' && ev.clientId === client.id && ev.date >= todayStr);
-    if (haFuturo) return;
+    // Allineato ai richiami: blocca solo le categorie già riprenotate in
+    // futuro per la cliente stessa ("Pedicure marito" non blocca il suo).
+    const coperteFuturo = categorieCoperteDaAppuntamentiFuturi(client.id, oggi);
     // Una categoria è "gestita in automatico" (dalla Cloud Function) se ha un follow-up ancora
     // in attesa di partire, oppure una "sveglia" invisibile per il sollecito/richiamo già accesa:
     // in quel caso non va mostrata qui, per non farla contattare due volte.
     const gestitaAutomaticamente = catId =>
-      reminders.some(r => r.clientId === client.id && r.type === 'followup' && r.status === 'pending' && r.autoGenerated && r.categorieIds?.includes(catId)) ||
+      reminders.some(r => r.clientId === client.id && r.type === 'followup' && (r.status === 'pending' || r.status === 'suspended') && r.autoGenerated && r.categorieIds?.includes(catId)) ||
       (Array.isArray(client.recallPipelines) && client.recallPipelines.some(p => Array.isArray(p.categorieIds) && p.categorieIds.includes(catId)));
     const scaduti = Object.values(perCategoria).map(({ data, cat }) => {
       const cadenza = client.cadenzaCustomGiorni || cat.cadenzaGiorni;
       const due = addDays(new Date(data + 'T00:00:00'), cadenza);
       const ritardoGiorni = Math.floor((oggi - due) / 86400000);
       return { ritardoGiorni, nome: cat.nome.toLowerCase(), soglia: cat.sogliaGiorni ?? 7, catId: cat.id };
-    }).filter(x => x.ritardoGiorni >= x.soglia && x.ritardoGiorni <= MAX_RITARDO_RECUPERO && !gestitaAutomaticamente(x.catId));
+    }).filter(x => x.ritardoGiorni >= x.soglia && x.ritardoGiorni <= MAX_RITARDO_RECUPERO && !coperteFuturo.has(x.catId) && !gestitaAutomaticamente(x.catId));
     if (!scaduti.length) return;
     scaduti.sort((a,b) => b.ritardoGiorni - a.ritardoGiorni);
     // Ogni trattamento mostra il proprio ritardo (possono essere molto diversi tra loro)
