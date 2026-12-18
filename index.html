@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
-<meta name="app-version" content="2026-12-17-richiamo-invisibile">
+<meta name="app-version" content="2026-12-18-note-appuntamento">
 <meta http-equiv="Cache-Control" content="no-cache">
 <script>
 /* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
@@ -3491,8 +3491,7 @@ function saveSeduta(clientId, sedutaId) {
   const categoria = document.getElementById('edit-cat-'+sedutaId)?.value || detectCategory(trattamento);
   if (!trattamento || !data) { showToast('Inserisci data e trattamento'); return; }
   storico[clientId] = (storico[clientId]||[]).map(s => s.id===sedutaId ? {...s, trattamento, data, note, importo, categoria} : s);
-  save(KEY_STORICO, storico);
-  showToast('✅ Seduta aggiornata!');
+  const _sed = (storico[clientId] || []).find(s => s.id === sedutaId); if (_sed && _sed.calEventId) { const _ev = calEvents.find(e => e.id === _sed.calEventId); if (_ev) { _ev.note = note; save(KEY_CAL_EVENTS, calEvents); } } save(KEY_STORICO, storico); showToast('✅ Seduta aggiornata!');
   openStorico(clientId);
 }
 
@@ -4221,7 +4220,7 @@ function autoSyncCalToStorico() {
       if (!storico[ev.clientId]) storico[ev.clientId] = [];
       storico[ev.clientId].push({
         id: uid(), calEventId: ev.id, data: ev.date, trattamento: ev.trattamento || '',
-        note: notaBuono, importo: importoNetto,
+        note: [(typeof newEv !== 'undefined' ? newEv.note : ev.note), notaBuono].filter(Boolean).join(String.fromCharCode(10)), importo: importoNetto,
         categoria: detectCategory(ev.trattamento || ''),
         clientName: client?.name || '',
         buonoId: ev.buonoId || undefined, buonoImporto: ev.buonoImporto || undefined,
@@ -4234,7 +4233,7 @@ function autoSyncCalToStorico() {
       // Nessun cliente collegato: conta nelle statistiche/incassi, ma non nello storico di nessuna cliente
       seduteAnonime.push({
         id: uid(), calEventId: ev.id, data: ev.date, trattamento: ev.trattamento || '',
-        note: notaBuono, importo: importoNetto,
+        note: [(typeof newEv !== 'undefined' ? newEv.note : ev.note), notaBuono].filter(Boolean).join(String.fromCharCode(10)), importo: importoNetto,
         categoria: detectCategory(ev.trattamento || ''),
         clientName: ev.clientNameFree || 'Cliente sconosciuto',
         buonoId: ev.buonoId || undefined, buonoImporto: ev.buonoImporto || undefined,
@@ -4515,7 +4514,7 @@ function syncStoricoAfterCalEventEdit(oldEv, newEv) {
     oldList.splice(oldIdx, 1);
     if (oldEv.clientId) storico[oldEv.clientId] = oldList;
   }
-  const merged = { ...(removed || { id: uid(), note: '' }), ...entry };
+  const merged = { ...(removed || { id: uid(), note: '' }), ...entry, note: ((newEv.note || '') !== (oldEv.note || '') ? [newEv.note, ...(((removed && removed.note) || '').split(String.fromCharCode(10)).filter(l => l.includes('buono')))].filter(Boolean).join(String.fromCharCode(10)) : ((removed && removed.note) || newEv.note || '')) };
   if (newEv.clientId) {
     if (!storico[newEv.clientId]) storico[newEv.clientId] = [];
     storico[newEv.clientId].push(merged);
@@ -4954,8 +4953,7 @@ function openCalModal(dateStr, existingEvent, prefillStart, prefillEnd) {
             ✅ Già pagato <span style="color:var(--muted);font-size:11px">(non conta nel totale da incassare)</span>
           </label>
         </div>
-      </div>
-      <div id="cal-form-personal" style="${isClient ? 'display:none' : ''}">
+      <div class="field" style="margin-bottom:8px"><label>Note</label><textarea id="cal-note" style="min-height:50px">${escHtml(ev.note || '')}</textarea></div></div><div id="cal-form-personal" style="${isClient ? 'display:none' : ''}">
         <div class="field"><label>Titolo</label>
           <input id="cal-title" type="text" placeholder="es. Dentista, Palestra…" value="${ev.title || ''}">
         </div>
@@ -5119,7 +5117,7 @@ function saveCalEvent() {
       clientId = document.getElementById('cal-client')?.value || '';
       if (!clientId && !trattamento) { showToast('⚠️ Seleziona una cliente o inserisci almeno il trattamento'); return; }
     }
-    ev = { type: 'client', color: _calSelectedColor, clientId: clientId || null, clientNameFree, trattamento, date, timeStart, timeEnd, importo, pagato, buonoId: buonoId || null, buonoImporto, esterno: _calSelectedColor === CAL_ESTETICO_COLOR };
+    ev = { type: 'client', color: _calSelectedColor, clientId: clientId || null, clientNameFree, trattamento, date, timeStart, timeEnd, importo, pagato, buonoId: buonoId || null, buonoImporto, note: (document.getElementById('cal-note')?.value || '').trim(), esterno: _calSelectedColor === CAL_ESTETICO_COLOR };
   } else {
     const title = (document.getElementById('cal-title')?.value || '').trim();
     const date = document.getElementById('cal-date-p')?.value;
