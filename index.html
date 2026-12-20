@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
-<meta name="app-version" content="2026-12-20-buono-ricerca-clienti">
+<meta name="app-version" content="2026-12-20-buoni-recenti-prima">
 <meta http-equiv="Cache-Control" content="no-cache">
 <script>
 /* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
@@ -4109,11 +4109,11 @@ function renderBuoni() {
 
   const todayStr = buonoOggiStr();
   const attivi = buoni.filter(b => buonoStato(b, todayStr) === 'attivo')
-    .sort((a, b) => (a.scadenza || '').localeCompare(b.scadenza || ''));
+    .sort((a, b) => (b.data || '').localeCompare(a.data || '') || buoni.indexOf(b) - buoni.indexOf(a)); /* dal piu' recente al piu' datato (data di vendita); a parita' di data, inserito per ultimo prima */
   const scaduti = buoni.filter(b => buonoStato(b, todayStr) === 'scaduto')
-    .sort((a, b) => (a.scadenza || '').localeCompare(b.scadenza || ''));
+    .sort((a, b) => (b.data || '').localeCompare(a.data || '') || buoni.indexOf(b) - buoni.indexOf(a)); /* dal piu' recente al piu' datato (data di vendita); a parita' di data, inserito per ultimo prima */
   const esauriti = buoni.filter(b => buonoStato(b, todayStr) === 'esaurito')
-    .sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+    .sort((a, b) => (b.data || '').localeCompare(a.data || '') || buoni.indexOf(b) - buoni.indexOf(a)); /* dal piu' recente al piu' datato (data di vendita); a parita' di data, inserito per ultimo prima */
   const daAvvisare = attivi.filter(b => buonoDaAvvisare(b, todayStr));
 
   const count = document.getElementById('buoni-count');
