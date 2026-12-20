@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
-<meta name="app-version" content="2026-12-18-note-appuntamento">
+<meta name="app-version" content="2026-12-20-buono-ricerca-clienti">
 <meta http-equiv="Cache-Control" content="no-cache">
 <script>
 /* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
@@ -855,10 +855,10 @@
         <div class="field"><label>Data vendita</label><input id="buono-data" type="date" onchange="aggiornaScadenzaBuonoDefault()"></div>
       </div>
       <div class="row">
-        <div class="field"><label>Acquistato da</label><input id="buono-compratore" type="text" list="buoni-clienti" placeholder="Chi l'ha acquistato"></div>
-        <div class="field"><label>Per chi è</label><input id="buono-beneficiario" type="text" list="buoni-clienti" placeholder="Chi lo userà"></div>
+        <div class="field"><label>Acquistato da</label><input id="buono-compratore" type="text" placeholder="🔍 Cerca cliente…" autocomplete="off" onfocus="filterBuonoClients('compratore')" oninput="filterBuonoClients('compratore')"><select id="buono-compratore-lista" size="4" style="display:none;margin-top:6px" onchange="scegliBuonoCliente('compratore')"></select><button type="button" class="btn btn-ghost" style="margin-top:6px;padding:6px 12px;font-size:12px" onclick="toggleBuonoNuovaCliente('compratore')">+ Nuova cliente</button><div id="buono-compratore-nuova" style="display:none;margin-top:8px"><input id="buono-compratore-nuova-nome" type="text" placeholder="Nome e cognome" autocomplete="off"><input id="buono-compratore-nuova-telefono" type="tel" placeholder="Telefono (facoltativo)" autocomplete="off" style="margin-top:6px"><div style="font-size:12px;opacity:.75;margin-top:4px">Viene aggiunta al tuo archivio clienti quando salvi il buono. Senza telefono il buono si salva lo stesso.</div></div></div></div>
+        <div class="row"><div class="field"><label>Per chi è</label><input id="buono-beneficiario" type="text" placeholder="🔍 Cerca cliente…" autocomplete="off" onfocus="filterBuonoClients('beneficiario')" oninput="filterBuonoClients('beneficiario')"><select id="buono-beneficiario-lista" size="4" style="display:none;margin-top:6px" onchange="scegliBuonoCliente('beneficiario')"></select><button type="button" class="btn btn-ghost" style="margin-top:6px;padding:6px 12px;font-size:12px" onclick="toggleBuonoNuovaCliente('beneficiario')">+ Nuova cliente</button><div id="buono-beneficiario-nuova" style="display:none;margin-top:8px"><input id="buono-beneficiario-nuova-nome" type="text" placeholder="Nome e cognome" autocomplete="off"><input id="buono-beneficiario-nuova-telefono" type="tel" placeholder="Telefono (facoltativo)" autocomplete="off" style="margin-top:6px"><div style="font-size:12px;opacity:.75;margin-top:4px">Viene aggiunta al tuo archivio clienti quando salvi il buono, così il promemoria di scadenza può raggiungerla su WhatsApp. Senza telefono il buono si salva lo stesso.</div></div></div>
       </div>
-      <datalist id="buoni-clienti"></datalist>
+      <!-- Ricerca clienti buono: lista sotto i campi Acquistato da / Per chi è -->
       <div class="field"><label>Scadenza <span style="opacity:.5">(sotto € 300: 6 mesi · da € 300: 11 mesi, modificabile)</span></label>
         <input id="buono-scadenza" type="date" onchange="this.dataset.manual='1'"></div>
       <div style="display:flex;gap:8px;margin-top:4px">
@@ -3967,7 +3967,7 @@ function segnaPromemoriaBuonoGestitoPopup() {
 function resetBuonoForm() {
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
   set('buono-edit-id', ''); set('buono-importo', ''); set('buono-compratore', ''); set('buono-beneficiario', '');
-  set('buono-data', buonoOggiStr());
+  set('buono-data', buonoOggiStr()); resetBuonoNuoveClienti();
   const scad = document.getElementById('buono-scadenza');
   if (scad) { scad.dataset.manual = ''; scad.value = ''; } // si compila con l'importo: 6 o 11 mesi
   const title = document.getElementById('buono-form-title');
@@ -3976,19 +3976,19 @@ function resetBuonoForm() {
   if (cancel) cancel.style.display = 'none';
   document.getElementById('card-new-buono')?.classList.add('collapsed');
 }
-function saveBuono() {
+function filterBuonoClients(side) { const input = document.getElementById('buono-' + side); const sel = document.getElementById('buono-' + side + '-lista'); if (!input || !sel) return; const otherSel = document.getElementById('buono-' + (side === 'compratore' ? 'beneficiario' : 'compratore') + '-lista'); if (otherSel) otherSel.style.display = 'none'; const q = input.value.trim().toLowerCase(); const exact = clients.some(c => (c.name || '').trim().toLowerCase() === q); const matches = [...clients].sort((a, b) => a.name.localeCompare(b.name, 'it')).filter(c => !q || exact || c.name.toLowerCase().includes(q)); sel.innerHTML = ''; if (!matches.length) { const o = document.createElement('option'); o.textContent = 'Nessuna cliente trovata'; o.disabled = true; sel.appendChild(o); } else { matches.forEach(c => { const o = document.createElement('option'); o.value = c.name; o.textContent = c.name; sel.appendChild(o); }); } sel.size = Math.min(4, Math.max(1, matches.length)); sel.style.display = ''; } function scegliBuonoCliente(side) { const sel = document.getElementById('buono-' + side + '-lista'); const input = document.getElementById('buono-' + side); if (sel && input && sel.value) input.value = sel.value; if (sel) sel.style.display = 'none'; } function toggleBuonoNuovaCliente(side) { const panel = document.getElementById('buono-' + side + '-nuova'); if (!panel) return; const opening = panel.style.display === 'none'; panel.style.display = opening ? '' : 'none'; const sel = document.getElementById('buono-' + side + '-lista'); if (sel) sel.style.display = 'none'; if (opening) { const nome = document.getElementById('buono-' + side + '-nuova-nome'); const input = document.getElementById('buono-' + side); if (nome && !nome.value.trim() && input) nome.value = input.value.trim(); if (nome) nome.focus(); } } function nomeBuonoCliente(side) { const panel = document.getElementById('buono-' + side + '-nuova'); const nome = document.getElementById('buono-' + side + '-nuova-nome'); if (panel && panel.style.display !== 'none' && nome && nome.value.trim()) return nome.value.trim(); const input = document.getElementById('buono-' + side); return input ? input.value.trim() : ''; } function aggiungiNuoveClientiBuono() { let changed = false; ['compratore', 'beneficiario'].forEach(side => { const panel = document.getElementById('buono-' + side + '-nuova'); const nomeEl = document.getElementById('buono-' + side + '-nuova-nome'); const telEl = document.getElementById('buono-' + side + '-nuova-telefono'); if (!panel || panel.style.display === 'none' || !nomeEl || !nomeEl.value.trim()) return; const name = nomeEl.value.trim(); const phone = telEl ? telEl.value.trim() : ''; const existing = clients.find(c => (c.name || '').trim().toLowerCase() === name.toLowerCase()); if (existing) { if (phone && !(existing.phone || '').trim()) { existing.phone = phone; changed = true; } } else { clients.push({ id: uid(), name, phone, notes: '', createdAt: new Date().toISOString() }); changed = true; } const input = document.getElementById('buono-' + side); if (input) input.value = name; }); if (changed) { save(KEY_CLIENTS, clients); if (typeof renderClients === 'function') renderClients(); } } function resetBuonoNuoveClienti() { ['compratore', 'beneficiario'].forEach(side => { const panel = document.getElementById('buono-' + side + '-nuova'); if (panel) panel.style.display = 'none'; const sel = document.getElementById('buono-' + side + '-lista'); if (sel) sel.style.display = 'none'; const nome = document.getElementById('buono-' + side + '-nuova-nome'); if (nome) nome.value = ''; const tel = document.getElementById('buono-' + side + '-nuova-telefono'); if (tel) tel.value = ''; }); } function saveBuono() {
   const editId = document.getElementById('buono-edit-id')?.value || '';
   const importo = buonoRound2(document.getElementById('buono-importo')?.value);
   const data = document.getElementById('buono-data')?.value || '';
-  const compratore = (document.getElementById('buono-compratore')?.value || '').trim();
-  const beneficiario = (document.getElementById('buono-beneficiario')?.value || '').trim();
+  const compratore = nomeBuonoCliente('compratore');
+  const beneficiario = nomeBuonoCliente('beneficiario');
   let scadenza = document.getElementById('buono-scadenza')?.value || '';
   if (!(importo > 0)) { showToast('⚠️ Inserisci l\'importo del buono'); return; }
   if (!data) { showToast('⚠️ Inserisci la data di vendita'); return; }
   if (!compratore) { showToast('⚠️ Inserisci chi l\'ha acquistato'); return; }
   if (!beneficiario) { showToast('⚠️ Inserisci per chi è il buono'); return; }
   if (!scadenza) scadenza = buonoScadenzaDefault(data, importo);
-  if (scadenza < data) { showToast('⚠️ La scadenza è prima della data di vendita'); return; }
+  if (scadenza < data) { showToast('⚠️ La scadenza è prima della data di vendita'); return; } aggiungiNuoveClientiBuono();
 
   if (editId) {
     const idx = buoni.findIndex(b => b.id === editId);
@@ -4019,7 +4019,7 @@ function editBuono(id) {
   if (!b) return;
   const set = (elId, v) => { const el = document.getElementById(elId); if (el) el.value = v; };
   set('buono-edit-id', b.id); set('buono-importo', b.importo); set('buono-data', b.data);
-  set('buono-compratore', b.compratore); set('buono-beneficiario', b.beneficiario);
+  set('buono-compratore', b.compratore); set('buono-beneficiario', b.beneficiario); resetBuonoNuoveClienti();
   set('buono-scadenza', b.scadenza);
   const scad = document.getElementById('buono-scadenza');
   if (scad) scad.dataset.manual = '1';
@@ -4101,9 +4101,9 @@ function buonoCardHTML(b, todayStr) {
 function renderBuoni() {
   const list = document.getElementById('buoni-list');
   if (!list) return;
-  const dl = document.getElementById('buoni-clienti');
-  if (dl) dl.innerHTML = [...clients].sort((a, b) => a.name.localeCompare(b.name, 'it'))
-    .map(c => `<option value="${escHtml(c.name)}"></option>`).join('');
+  // Ricerca clienti buono: filterBuonoClients, stesso archivio clienti degli appuntamenti
+  // (vecchia datalist rimossa: la lista si apre sotto i campi)
+    //
   const dataEl = document.getElementById('buono-data');
   if (dataEl && !dataEl.value && !document.getElementById('buono-edit-id')?.value) resetBuonoForm();
 
