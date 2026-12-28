@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
-<meta name="app-version" content="2026-12-20-buoni-recenti-prima">
+<meta name="app-version" content="2026-12-28-buoni-da-utilizzare">
 <meta http-equiv="Cache-Control" content="no-cache">
 <script>
 /* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
@@ -4063,7 +4063,7 @@ function buonoDataFmt(dataStr) {
   if (!dataStr) return '—';
   return new Date(dataStr + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
 }
-function buonoCardHTML(b, todayStr) {
+function aggiornaDaUtilizzare(id, valore) { const b = buoni.find(x => x.id === id); if (!b) return; const txt = String(valore || '').trim().replace(',', '.'); if (txt === '') { delete b.daUtilizzare; } else { const n = Number(txt); if (!isFinite(n) || n < 0 || n > buonoRound2(b.importo)) { showToast('⚠️ Da utilizzare: inserisci un importo tra € 0 e € ' + buonoRound2(b.importo).toFixed(2)); renderBuoni(); return; } b.daUtilizzare = buonoRound2(n); } save(KEY_BUONI, buoni); renderBuoni(); showToast('💾 Da utilizzare aggiornato'); } function buonoCardHTML(b, todayStr) {
   const stato = buonoStato(b, todayStr);
   const residuo = buonoResiduo(b);
   const usato = buonoUsato(b);
@@ -4083,7 +4083,7 @@ function buonoCardHTML(b, todayStr) {
         <div style="font-size:15px;color:var(--text);font-weight:500">🎟 Per ${escHtml(b.beneficiario)}</div>
         <div style="font-size:12px;color:var(--muted);margin-top:2px">Acquistato da ${escHtml(b.compratore)} · ${buonoDataFmt(b.data)}</div>
         <div style="font-size:12px;color:var(--muted);margin-top:2px">Scade il ${buonoDataFmt(b.scadenza)} · ${badge}</div>
-        ${usi}
+        ${usi}${stato === 'attivo' ? `<div style="display:flex;align-items:center;gap:8px;margin-top:8px;"><label style="font-size:13px;font-weight:700;">Da utilizzare €</label><input type="text" inputmode="decimal" aria-label="Da utilizzare" value="${(b.daUtilizzare === null || b.daUtilizzare === undefined || b.daUtilizzare === '') ? '' : buonoRound2(b.daUtilizzare)}" onchange="aggiornaDaUtilizzare(decodeURIComponent('${encId}'), this.value)" style="width:90px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg2);color:var(--text);font-size:14px;"></div>` : ''}
       </div>
       <div style="text-align:right;white-space:nowrap">
         <div style="font-size:16px;color:var(--accent);font-weight:600">€ ${residuo.toFixed(2)}</div>
