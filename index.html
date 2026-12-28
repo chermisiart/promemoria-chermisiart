@@ -3595,7 +3595,7 @@ function normalizzaBuono(b) {
       .map(u => ({ id: String(u.id || uid()), calEventId: u.calEventId || null,
                    data: u.data || '', importo: buonoRound2(u.importo) })),
     usato: b.usato === true,
-    usatoAt: b.usatoAt || '',
+    usatoAt: b.usatoAt || '', daUtilizzare: (b.daUtilizzare === null || b.daUtilizzare === undefined || b.daUtilizzare === '') ? undefined : buonoRound2(b.daUtilizzare),
     promemoria: normalizzaPromemoriaBuono(b.promemoria),
     createdAt: b.createdAt || new Date().toISOString(),
   };
