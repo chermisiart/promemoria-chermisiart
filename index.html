@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ChèrmisiArt Studio</title>
 <meta name="theme-color" content="#080e0e">
-<meta name="app-version" content="2026-12-28-buoni-resto-verde">
+<meta name="app-version" content="2026-12-30-incasso-mese-visualizzato">
 <meta http-equiv="Cache-Control" content="no-cache">
 <script>
 /* Controllo versione: se GitHub Pages/PWA serve una copia vecchia di index.html,
@@ -4427,7 +4427,7 @@ function totaleDaIncassareMeseCorrente(events = calEvents, now = new Date(), cli
   return { totale, count: items.length, todayStr, endStr, items };
 }
 // Riga "Da incassare" SOTTO il calendario, cliccabile: apre/chiude l'elenco
-// dettagliato degli appuntamenti conteggiati, per controllare il totale.
+// dettagliato degli appuntamenti conteggiati, per controllare il totale. Mese visualizzato (_calMonth/_calYear): se è il mese corrente conta da oggi a fine mese, altrimenti l'intero mese visualizzato.
 let _daIncassareAperto = false;
 function toggleDaIncassare() {
   _daIncassareAperto = !_daIncassareAperto;
@@ -4439,7 +4439,7 @@ function toggleDaIncassare() {
   if (arrow) arrow.textContent = _daIncassareAperto ? '▴' : '▾';
 }
 function daIncassareHTML() {
-  const t = totaleDaIncassareMeseCorrente();
+  const _oggi = new Date(); const _meseCorrente = _calYear === _oggi.getFullYear() && _calMonth === _oggi.getMonth(); const t = totaleDaIncassareMeseCorrente(calEvents, _meseCorrente ? _oggi : new Date(_calYear, _calMonth, 1));
   const rows = t.items.length ? t.items.map(x => {
     const dataFmt = new Date(x.date + 'T12:00').toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
     return `<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--border)">
@@ -4449,10 +4449,10 @@ function daIncassareHTML() {
       </div>
       <div style="font-size:13px;color:var(--accent);white-space:nowrap">€ ${x.importo.toFixed(2)}</div>
     </div>`;
-  }).join('') : '<div style="padding:14px 12px;border-top:1px solid var(--border);text-align:center;font-size:12px;color:var(--muted)">Nessun appuntamento da incassare entro fine mese.</div>';
+  }).join('') : '<div style="padding:14px 12px;border-top:1px solid var(--border);text-align:center;font-size:12px;color:var(--muted)">Nessun appuntamento da incassare in questo mese.</div>';
   return `<div style="margin:10px 0 4px">
     <button type="button" id="da-incassare-btn" aria-expanded="${_daIncassareAperto ? 'true' : 'false'}" onclick="toggleDaIncassare()" style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;padding:12px 10px;background:rgba(78,205,196,0.08);border:1px solid var(--border);border-radius:10px;color:var(--muted);font-family:inherit;font-size:13px;cursor:pointer;-webkit-tap-highlight-color:transparent">
-      <span>💶 Da incassare entro fine mese: <strong style="color:var(--accent)">€ ${t.totale.toFixed(2)}</strong>${t.count ? ` · ${t.count} appuntament${t.count === 1 ? 'o' : 'i'}` : ''}</span>
+      <span>💶 Da incassare a ${CAL_MONTHS[_calMonth].toLowerCase()} ${_calYear}: <strong style="color:var(--accent)">€ ${t.totale.toFixed(2)}</strong>${t.count ? ` · ${t.count} appuntament${t.count === 1 ? 'o' : 'i'}` : ''}</span>
       <span id="da-incassare-arrow" style="color:var(--accent);font-size:12px">${_daIncassareAperto ? '▴' : '▾'}</span>
     </button>
     <div id="da-incassare-dettaglio" style="display:${_daIncassareAperto ? 'block' : 'none'};margin-top:6px;background:var(--card2);border:1px solid var(--border);border-radius:10px;overflow:hidden">
